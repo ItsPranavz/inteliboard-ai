@@ -1,0 +1,979 @@
+[
+  {
+    "id": "arrow",
+    "category": "primitive",
+    "name": "Arrow / DoubleArrow / CurvedArrow",
+    "topic_keywords": [
+      "arrow",
+      "directed flow",
+      "causality",
+      "mapping",
+      "transformation",
+      "transition"
+    ],
+    "manim_primitives": [
+      "Arrow",
+      "DoubleArrow",
+      "CurvedArrow",
+      "GrowArrow"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/arrow/code.py",
+    "render_path": "visualization_db/primitives/arrow/render.mp4",
+    "snippet": "arrow = Arrow(LEFT * 1.5, RIGHT * 1.5, color=BLUE_C, buff=0, stroke_width=5)\nself.play(GrowArrow(arrow))\n# State transitions:\nedge = CurvedArrow(node_a.get_top(), node_b.get_top(), color=GREEN_C, angle=-PI/3)",
+    "when_to_use": "Pointing, directed flow, function mapping, before→after transitions, causality. Pick `Arrow` for one-way, `DoubleArrow` for symmetric relations, `CurvedArrow` for state transitions in diagrams."
+  },
+  {
+    "id": "axes",
+    "category": "primitive",
+    "name": "Axes with plotted function",
+    "topic_keywords": [
+      "axes",
+      "graph",
+      "function plot",
+      "calculus",
+      "derivative",
+      "integral",
+      "parabola"
+    ],
+    "manim_primitives": [
+      "Axes",
+      "axes.plot",
+      "MathTex",
+      "Create",
+      "Write"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/axes/code.py",
+    "render_path": "visualization_db/primitives/axes/render.mp4",
+    "snippet": "axes = Axes(x_range=[-3, 3, 1], y_range=[-1, 5, 1], x_length=8, y_length=4)\ngraph = axes.plot(lambda x: 0.5 * x**2, color=BLUE_C)\nlabel = MathTex(r\"y = \\tfrac{1}{2}x^2\", color=BLUE_C).next_to(graph, UR)\nself.play(Create(axes), Create(graph), Write(label))",
+    "when_to_use": "2D Cartesian plots — function curves, derivatives, integrals, anywhere you need x and y axes."
+  },
+  {
+    "id": "brace",
+    "category": "primitive",
+    "name": "Brace (dimension annotation)",
+    "topic_keywords": [
+      "brace",
+      "dimension",
+      "label",
+      "span",
+      "length",
+      "height",
+      "this term"
+    ],
+    "manim_primitives": [
+      "Brace",
+      "GrowFromCenter",
+      "get_text"
+    ],
+    "duration_s": 8.0,
+    "code_path": "visualization_db/primitives/brace/code.py",
+    "render_path": "visualization_db/primitives/brace/render.mp4",
+    "snippet": "brace = Brace(target, direction=DOWN, buff=0.1, color=BLUE_C)\nlabel = brace.get_text(\"length\").set_color(BLUE_C)\n# Or for a math sub-expression:\nb_term = Brace(equation[2], direction=DOWN, color=GREEN_C)\nself.play(GrowFromCenter(brace), Write(label))",
+    "when_to_use": "Annotating dimensions (length, width, radius) of any mobject, OR labeling \"this part\" of an equation. Brace auto-orients perpendicular to its target along the requested direction."
+  },
+  {
+    "id": "circle",
+    "category": "primitive",
+    "name": "Circle",
+    "topic_keywords": [
+      "circle",
+      "ring",
+      "disc",
+      "orbit",
+      "highlight",
+      "focal-point",
+      "radius"
+    ],
+    "manim_primitives": [
+      "Circle",
+      "Create",
+      "DrawBorderThenFill",
+      "LaggedStart",
+      "color_gradient"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/circle/code.py",
+    "render_path": "visualization_db/primitives/circle/render.mp4",
+    "snippet": "ring = Circle(radius=1.2, color=BLUE_C, stroke_width=4)\ndisc = Circle(radius=1.2, color=YELLOW_D, fill_opacity=0.5)\nrings = VGroup(*[Circle(radius=r, color=c) for r, c in\n    zip([0.4, 0.7, 1.0, 1.3], color_gradient([BLUE_C, GREEN_C, YELLOW_D, RED_C], 4))])\nself.play(LaggedStart(*[Create(c) for c in rings], lag_ratio=0.2))",
+    "when_to_use": "Focal points, orbital markers, ring highlights, area-of-circle demos, set diagrams. Use the outline form for emphasis (no fill), filled form for solid markers, and concentric rings for \"decomposition\" visuals (3b1b's chapter1 ring scenes)."
+  },
+  {
+    "id": "dot",
+    "category": "primitive",
+    "name": "Dot (point marker)",
+    "topic_keywords": [
+      "dot",
+      "point",
+      "marker",
+      "intersection",
+      "graph node",
+      "scatter",
+      "cluster"
+    ],
+    "manim_primitives": [
+      "Dot",
+      "VGroup",
+      "Line",
+      "LaggedStart",
+      "FadeIn"
+    ],
+    "duration_s": 8.0,
+    "code_path": "visualization_db/primitives/dot/code.py",
+    "render_path": "visualization_db/primitives/dot/render.mp4",
+    "snippet": "d = Dot([0, 0, 0], color=BLUE_C, radius=0.12)\nlabel = MathTex(\"P\", color=BLUE_C).next_to(d, UR, buff=0.1)\n# Graph: nodes + edges\nnodes = VGroup(*[Dot(p, color=GREEN_C) for p in node_pts])\nedges = VGroup(*[Line(p1, p2, color=GREY_B) for p1, p2 in pairs])\nself.play(LaggedStart(*[Create(e) for e in edges], lag_ratio=0.15))",
+    "when_to_use": "Single points (P, Q on a curve), scatter clusters, graph nodes, intersections, end markers on a line. Combine with Lines to build network diagrams (3b1b's attention-mechanism pattern)."
+  },
+  {
+    "id": "line",
+    "category": "primitive",
+    "name": "Line / DashedLine",
+    "topic_keywords": [
+      "line",
+      "segment",
+      "dashed line",
+      "connector",
+      "secant",
+      "divider",
+      "edge"
+    ],
+    "manim_primitives": [
+      "Line",
+      "DashedLine",
+      "Create",
+      "Dot"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/line/code.py",
+    "render_path": "visualization_db/primitives/line/render.mp4",
+    "snippet": "secant = Line(a.get_center(), b.get_center(), color=GREEN_C, stroke_width=3)\nself.play(Create(secant))\n# Live updating between moving dots:\nlive = always_redraw(lambda: Line(a.get_center(), b.get_center(), color=GREEN_C))",
+    "when_to_use": "Plain segments — secants, tangents, divider lines, edges in a graph diagram. DashedLine for guides / construction lines. For a line driven by a moving Dot, use `always_redraw(lambda: Line(dot1.get_center(), dot2.get_center()))`."
+  },
+  {
+    "id": "markuptext",
+    "category": "primitive",
+    "name": "MarkupText with inline color/bold",
+    "topic_keywords": [
+      "markuptext",
+      "markup",
+      "inline color",
+      "span",
+      "bold",
+      "emphasis"
+    ],
+    "manim_primitives": [
+      "MarkupText",
+      "Write",
+      "FadeIn"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/markuptext/code.py",
+    "render_path": "visualization_db/primitives/markuptext/render.mp4",
+    "snippet": "body = MarkupText(\n    'A <span fgcolor=\"#58C4DD\">cool</span> way to '\n    '<b>emphasize</b> a key word.',\n    font_size=36,\n)\nself.play(Write(body))",
+    "when_to_use": "Plain prose where you want to emphasize a single word with color or bold WITHOUT switching to MathTex. Uses Pango markup spans."
+  },
+  {
+    "id": "mathtex",
+    "category": "primitive",
+    "name": "MathTex equation",
+    "topic_keywords": [
+      "mathtex",
+      "equation",
+      "formula",
+      "latex",
+      "math notation"
+    ],
+    "manim_primitives": [
+      "MathTex",
+      "Write",
+      "set_color_by_tex"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/mathtex/code.py",
+    "render_path": "visualization_db/primitives/mathtex/render.mp4",
+    "snippet": "eq = MathTex(r\"a^2 + b^2 = c^2\", font_size=72)\neq.set_color_by_tex(\"a\", BLUE_C)\neq.set_color_by_tex(\"b\", GREEN_C)\nself.play(Write(eq))",
+    "when_to_use": "Any time the screen needs a math expression. Defaults to math-mode so you write `a^2 + b^2` with no `$...$` wrapper. Use raw strings (`r\"...\"`) so backslashes survive."
+  },
+  {
+    "id": "number-line",
+    "category": "primitive",
+    "name": "NumberLine with moving Dot",
+    "topic_keywords": [
+      "number line",
+      "real numbers",
+      "sequence",
+      "inequality",
+      "scalar",
+      "real axis"
+    ],
+    "manim_primitives": [
+      "NumberLine",
+      "Dot",
+      "DecimalNumber",
+      "always_redraw",
+      "n2p",
+      "p2n"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/number-line/code.py",
+    "render_path": "visualization_db/primitives/number-line/render.mp4",
+    "snippet": "nl = NumberLine(x_range=[-4, 4, 1], length=10, include_numbers=True)\nmarker = Dot(nl.n2p(-3), color=YELLOW_D)\nself.play(Create(nl), FadeIn(marker))\nself.play(marker.animate.move_to(nl.n2p(2.5)), run_time=2)",
+    "when_to_use": "Anytime the topic is on the real line — inequalities, sequences, single-variable calculus, scalar values, intervals."
+  },
+  {
+    "id": "number-plane",
+    "category": "primitive",
+    "name": "NumberPlane (2D coordinate grid)",
+    "topic_keywords": [
+      "number plane",
+      "coordinate grid",
+      "basis vectors",
+      "linear algebra",
+      "2d coordinate system"
+    ],
+    "manim_primitives": [
+      "NumberPlane",
+      "Arrow",
+      "GrowArrow",
+      "c2p"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/number-plane/code.py",
+    "render_path": "visualization_db/primitives/number-plane/render.mp4",
+    "snippet": "plane = NumberPlane(x_range=[-5, 5, 1], y_range=[-3, 3, 1])\ni_hat = Arrow(plane.c2p(0, 0), plane.c2p(1, 0), color=GREEN_C, buff=0)\nj_hat = Arrow(plane.c2p(0, 0), plane.c2p(0, 1), color=RED_C,   buff=0)\nself.play(Create(plane), GrowArrow(i_hat), GrowArrow(j_hat))",
+    "when_to_use": "Linear algebra (transformations, basis vectors), vector fields, anything requiring a Cartesian backdrop with gridlines."
+  },
+  {
+    "id": "parametric-function",
+    "category": "primitive",
+    "name": "ParametricFunction",
+    "topic_keywords": [
+      "parametric",
+      "curve",
+      "lissajous",
+      "spiral",
+      "circle",
+      "trajectory"
+    ],
+    "manim_primitives": [
+      "ParametricFunction",
+      "Create"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/parametric-function/code.py",
+    "render_path": "visualization_db/primitives/parametric-function/render.mp4",
+    "snippet": "import numpy as np\ncurve = ParametricFunction(\n    lambda t: np.array([1.6 * np.cos(t), 1.6 * np.sin(t), 0]),\n    t_range=[0, TAU, 0.01], color=BLUE_C,\n)\nself.play(Create(curve), run_time=2)",
+    "when_to_use": "Any curve defined as (x(t), y(t)) — circles, spirals, lissajous figures, particle trajectories. More general than `axes.plot` (which is y as a function of x)."
+  },
+  {
+    "id": "polygon",
+    "category": "primitive",
+    "name": "Polygon",
+    "topic_keywords": [
+      "polygon",
+      "custom shape",
+      "vertices",
+      "irregular",
+      "concave",
+      "closed path"
+    ],
+    "manim_primitives": [
+      "Polygon",
+      "VGroup",
+      "set_color_by_gradient",
+      "DrawBorderThenFill"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/polygon/code.py",
+    "render_path": "visualization_db/primitives/polygon/render.mp4",
+    "snippet": "shape = Polygon(\n    [0, 1.2, 0], [1.1, 0.4, 0], [0.7, -1, 0], [-0.7, -1, 0], [-1.1, 0.4, 0],\n    color=BLUE_C, fill_opacity=0.3, stroke_width=3,\n)\nself.play(DrawBorderThenFill(shape))",
+    "when_to_use": "Anything that isn't a stock shape — right triangles, pentagons, chevrons, custom prisms, star-of-david built from two overlapping triangles. Pass vertices as 3D `[x, y, 0]` arrays in winding order."
+  },
+  {
+    "id": "rectangle",
+    "category": "primitive",
+    "name": "Rectangle",
+    "topic_keywords": [
+      "rectangle",
+      "frame",
+      "banner",
+      "bar",
+      "aspect ratio",
+      "width height",
+      "area"
+    ],
+    "manim_primitives": [
+      "Rectangle",
+      "Brace",
+      "MathTex",
+      "DrawBorderThenFill"
+    ],
+    "duration_s": 8.0,
+    "code_path": "visualization_db/primitives/rectangle/code.py",
+    "render_path": "visualization_db/primitives/rectangle/render.mp4",
+    "snippet": "r = Rectangle(width=3.0, height=1.6, color=BLUE_C, fill_opacity=0.25)\nh_brace = Brace(r, direction=LEFT, buff=0.1)\nw_brace = Brace(r, direction=DOWN, buff=0.1)\nself.play(DrawBorderThenFill(r), GrowFromCenter(h_brace), GrowFromCenter(w_brace))",
+    "when_to_use": "Anywhere you need a non-square box — frames around content, banners, joint-probability cells, data bars, container regions. Brace labels for width and height are the 3b1b way to show area = w·h."
+  },
+  {
+    "id": "regular-polygon",
+    "category": "primitive",
+    "name": "RegularPolygon",
+    "topic_keywords": [
+      "regular polygon",
+      "n-sided",
+      "hexagon",
+      "pentagon",
+      "symmetry",
+      "tessellation"
+    ],
+    "manim_primitives": [
+      "RegularPolygon",
+      "Create",
+      "LaggedStart"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/regular-polygon/code.py",
+    "render_path": "visualization_db/primitives/regular-polygon/render.mp4",
+    "snippet": "hex = RegularPolygon(n=6, color=YELLOW_D, fill_opacity=0.3)\nself.play(Create(hex))\nself.play(hex.animate.rotate(PI / 6))   # show n-fold rotational symmetry",
+    "when_to_use": "Symmetric n-sided shapes — hexagonal tilings, group-theory cycle diagrams, approximations to a circle (large n), polygon symmetry demos."
+  },
+  {
+    "id": "square",
+    "category": "primitive",
+    "name": "Square",
+    "topic_keywords": [
+      "square",
+      "tile",
+      "grid cell",
+      "area",
+      "side length",
+      "a squared"
+    ],
+    "manim_primitives": [
+      "Square",
+      "Brace",
+      "MathTex",
+      "arrange_in_grid",
+      "DrawBorderThenFill"
+    ],
+    "duration_s": 8.0,
+    "code_path": "visualization_db/primitives/square/code.py",
+    "render_path": "visualization_db/primitives/square/render.mp4",
+    "snippet": "s = Square(side_length=2.0, color=BLUE_C, fill_opacity=0.25)\nside_brace = Brace(s, direction=DOWN, buff=0.1)\nside_label = MathTex(\"a\", color=BLUE_C).next_to(side_brace, DOWN)\narea = MathTex(\"a^2\").move_to(s.get_center())\nself.play(DrawBorderThenFill(s), GrowFromCenter(side_brace), Write(side_label), Write(area))",
+    "when_to_use": "Pythagorean-style area-on-side decomposition, grid cells, tiles, \"unit area\" demos. The Brace + MathTex pattern is the 3b1b idiom for labeling side lengths and areas."
+  },
+  {
+    "id": "star",
+    "category": "primitive",
+    "name": "Star (n-pointed)",
+    "topic_keywords": [
+      "star",
+      "accent",
+      "rating",
+      "focal marker",
+      "badge",
+      "special highlight"
+    ],
+    "manim_primitives": [
+      "Star",
+      "SpinInFromNothing",
+      "Indicate"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/star/code.py",
+    "render_path": "visualization_db/primitives/star/render.mp4",
+    "snippet": "s = Star(n=5, outer_radius=1.0, color=YELLOW_D, fill_opacity=0.7)\nself.play(SpinInFromNothing(s))\nself.play(Indicate(s, scale_factor=1.3, color=YELLOW_D))",
+    "when_to_use": "Accent / focal markers, ratings (5-point), special highlights, distinguishing one node in a diagram. Adjustable point count via `n=`."
+  },
+  {
+    "id": "surrounding-rectangle",
+    "category": "primitive",
+    "name": "SurroundingRectangle highlight",
+    "topic_keywords": [
+      "surrounding rectangle",
+      "highlight",
+      "box",
+      "emphasis",
+      "frame",
+      "focus"
+    ],
+    "manim_primitives": [
+      "SurroundingRectangle",
+      "Create",
+      "Indicate"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/surrounding-rectangle/code.py",
+    "render_path": "visualization_db/primitives/surrounding-rectangle/render.mp4",
+    "snippet": "box = SurroundingRectangle(target, color=YELLOW_D, buff=0.25, stroke_width=4)\nself.play(Create(box))\nself.play(Indicate(box, scale_factor=1.05))",
+    "when_to_use": "Draw attention to one mobject (a term in an equation, a row in a matrix, a labeled point). One line; auto-fits the target."
+  },
+  {
+    "id": "text",
+    "category": "primitive",
+    "name": "Text mobject",
+    "topic_keywords": [
+      "text",
+      "label",
+      "title",
+      "caption",
+      "prose",
+      "on-screen-text"
+    ],
+    "manim_primitives": [
+      "Text",
+      "Write",
+      "FadeIn",
+      "FadeOut"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/text/code.py",
+    "render_path": "visualization_db/primitives/text/render.mp4",
+    "snippet": "title = Text(\"Heading\", font_size=44, color=BLUE_C).to_edge(UP, buff=0.6)\ncaption = Text(\"Sub-line\", font_size=28).to_edge(DOWN, buff=0.5)\nself.play(Write(title), FadeIn(caption))",
+    "when_to_use": "Plain English copy on screen — titles, captions, section labels, prose. For anything with mathematical notation reach for MathTex instead."
+  },
+  {
+    "id": "title",
+    "category": "primitive",
+    "name": "Title with auto-underline",
+    "topic_keywords": [
+      "title",
+      "header",
+      "top-of-screen",
+      "underline"
+    ],
+    "manim_primitives": [
+      "Title",
+      "Write"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/primitives/title/code.py",
+    "render_path": "visualization_db/primitives/title/render.mp4",
+    "snippet": "t = Title(\"The Derivative\", color=BLUE_C)\nself.play(Write(t))",
+    "when_to_use": "The very top label of a video — it auto-underlines and pins to the top edge so you don't need .to_edge(UP)."
+  },
+  {
+    "id": "triangle",
+    "category": "primitive",
+    "name": "Triangle",
+    "topic_keywords": [
+      "triangle",
+      "equilateral",
+      "right triangle",
+      "pythagoras",
+      "polygon",
+      "arrow head"
+    ],
+    "manim_primitives": [
+      "Triangle",
+      "Polygon",
+      "RightAngle",
+      "DrawBorderThenFill"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/triangle/code.py",
+    "render_path": "visualization_db/primitives/triangle/render.mp4",
+    "snippet": "right = Polygon([-1.2, -1, 0], [1.2, -1, 0], [-1.2, 0.8, 0],\n                color=GREEN_C, fill_opacity=0.3)\nright_angle = RightAngle(\n    Line(right.get_vertices()[0], right.get_vertices()[1]),\n    Line(right.get_vertices()[0], right.get_vertices()[2]),\n    length=0.25, color=GREEN_C,\n)\nself.play(Create(right), Create(right_angle))",
+    "when_to_use": "Equilateral via `Triangle()`, right triangles via `Polygon(*verts)`, arrow heads / direction markers via small rotated triangles. For Pythagorean and geometric proofs use the Polygon form so you control vertex coordinates."
+  },
+  {
+    "id": "vector",
+    "category": "primitive",
+    "name": "Vector (origin-anchored arrow)",
+    "topic_keywords": [
+      "vector",
+      "magnitude direction",
+      "force",
+      "velocity",
+      "basis",
+      "coordinates"
+    ],
+    "manim_primitives": [
+      "Vector",
+      "NumberPlane",
+      "GrowArrow",
+      "MathTex"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/primitives/vector/code.py",
+    "render_path": "visualization_db/primitives/vector/render.mp4",
+    "snippet": "plane = NumberPlane(x_range=[-3.5, 3.5, 1], y_range=[-2.5, 2.5, 1])\nv1 = Vector([2, 1.5], color=BLUE_C).shift(plane.get_center())\nlabel = MathTex(r\"\\vec{a} = (2, 1.5)\", color=BLUE_C).next_to(v1.get_end(), UR)\nself.play(Create(plane), GrowArrow(v1), Write(label))",
+    "when_to_use": "Mathematical vectors anchored at the origin — basis vectors î/ĵ, displacement, velocity, force diagrams, anything with magnitude AND direction. `Vector(direction)` is shorthand for `Arrow(ORIGIN, direction)`."
+  },
+  {
+    "id": "create",
+    "category": "animation",
+    "name": "Create shape outline",
+    "topic_keywords": [
+      "create",
+      "draw",
+      "outline",
+      "shape",
+      "reveal"
+    ],
+    "manim_primitives": [
+      "Create",
+      "Circle",
+      "Square",
+      "Polygon"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/animations/create/code.py",
+    "render_path": "visualization_db/animations/create/render.mp4",
+    "snippet": "circle = Circle(color=BLUE_C, fill_opacity=0.3)\nself.play(Create(circle))",
+    "when_to_use": "Default reveal for ANY non-text shape — Circle, Square, Polygon, Line, Arrow, Axes, NumberPlane, ParametricFunction. Draws the outline as if traced."
+  },
+  {
+    "id": "fade-in-out",
+    "category": "animation",
+    "name": "FadeIn / FadeOut transitions",
+    "topic_keywords": [
+      "fade in",
+      "fade out",
+      "transition",
+      "swap",
+      "reveal",
+      "dismiss"
+    ],
+    "manim_primitives": [
+      "FadeIn",
+      "FadeOut"
+    ],
+    "duration_s": 5.0,
+    "code_path": "visualization_db/animations/fade-in-out/code.py",
+    "render_path": "visualization_db/animations/fade-in-out/render.mp4",
+    "snippet": "self.play(FadeIn(caption_a, shift=UP*0.3))\nself.wait()\nself.play(FadeOut(caption_a, shift=DOWN*0.3), FadeIn(caption_b, shift=UP*0.3))",
+    "when_to_use": "The default for ENTERING and LEAVING the scene — captions, body content, anything you want to swap. Use the optional `shift=UP*0.3` for a subtle lift."
+  },
+  {
+    "id": "indicate-circumscribe",
+    "category": "animation",
+    "name": "Indicate, Circumscribe, Flash",
+    "topic_keywords": [
+      "indicate",
+      "circumscribe",
+      "flash",
+      "emphasis",
+      "highlight",
+      "attention",
+      "focus"
+    ],
+    "manim_primitives": [
+      "Indicate",
+      "Circumscribe",
+      "Flash"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/animations/indicate-circumscribe/code.py",
+    "render_path": "visualization_db/animations/indicate-circumscribe/render.mp4",
+    "snippet": "self.play(Indicate(eq[1], scale_factor=1.4, color=YELLOW_D))\nself.play(Circumscribe(eq[3], color=GREEN_C))\nself.play(Flash(eq[2], color=BLUE_C, num_lines=12))",
+    "when_to_use": "Calling attention to a term, sub-expression, or shape mid-explanation. Indicate pulses/scales; Circumscribe traces a box; Flash radiates lines."
+  },
+  {
+    "id": "lagged-start",
+    "category": "animation",
+    "name": "LaggedStart staggered reveal",
+    "topic_keywords": [
+      "lagged start",
+      "staggered",
+      "sequence",
+      "list",
+      "build up",
+      "reveal"
+    ],
+    "manim_primitives": [
+      "LaggedStart",
+      "GrowFromCenter",
+      "Write"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/animations/lagged-start/code.py",
+    "render_path": "visualization_db/animations/lagged-start/render.mp4",
+    "snippet": "dots = VGroup(*[Dot(radius=0.2) for _ in range(5)]).arrange(RIGHT, buff=0.6)\nself.play(LaggedStart(*[GrowFromCenter(d) for d in dots], lag_ratio=0.3))",
+    "when_to_use": "Showing a sequence (list, axiom set, multiple items) one at a time without writing N separate `self.play(...)` calls. Pairs each child animation with a small offset."
+  },
+  {
+    "id": "transform-matching-tex",
+    "category": "animation",
+    "name": "TransformMatchingTex equation step",
+    "topic_keywords": [
+      "transform matching tex",
+      "equation derivation",
+      "step through",
+      "algebra",
+      "simplify"
+    ],
+    "manim_primitives": [
+      "MathTex",
+      "TransformMatchingTex"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/animations/transform-matching-tex/code.py",
+    "render_path": "visualization_db/animations/transform-matching-tex/render.mp4",
+    "snippet": "eq1 = MathTex(\"x\", \"+\", \"1\", \"=\", \"2\")\neq2 = MathTex(\"x\", \"=\", \"1\")\nself.play(Write(eq1))\nself.play(TransformMatchingTex(eq1, eq2))",
+    "when_to_use": "Derivations and algebraic manipulation. Matching tokens fade across, removed tokens fade out, new tokens fade in — a clean way to show \"x + 1 = 2 ⇒ x = 1\"."
+  },
+  {
+    "id": "value-tracker",
+    "category": "animation",
+    "name": "ValueTracker + always_redraw",
+    "topic_keywords": [
+      "value tracker",
+      "always redraw",
+      "dynamic label",
+      "live update",
+      "animate parameter"
+    ],
+    "manim_primitives": [
+      "ValueTracker",
+      "always_redraw",
+      "DecimalNumber"
+    ],
+    "duration_s": 7.0,
+    "code_path": "visualization_db/animations/value-tracker/code.py",
+    "render_path": "visualization_db/animations/value-tracker/render.mp4",
+    "snippet": "tracker = ValueTracker(0)\nlabel = always_redraw(\n    lambda: DecimalNumber(tracker.get_value(), num_decimal_places=2)\n)\nself.add(label)\nself.play(tracker.animate.set_value(10), run_time=3)",
+    "when_to_use": "Anything driven by a single scalar that animates — a moving point, a live numerical readout, a tangent line that follows x, a sine wave that traces as θ grows."
+  },
+  {
+    "id": "write",
+    "category": "animation",
+    "name": "Write text reveal",
+    "topic_keywords": [
+      "write",
+      "reveal",
+      "pen stroke",
+      "text",
+      "equation",
+      "handwriting"
+    ],
+    "manim_primitives": [
+      "Write",
+      "MathTex",
+      "Text"
+    ],
+    "duration_s": 6.0,
+    "code_path": "visualization_db/animations/write/code.py",
+    "render_path": "visualization_db/animations/write/render.mp4",
+    "snippet": "self.play(Write(title), run_time=1.4)\nself.play(Write(MathTex(r\"a^2 + b^2 = c^2\")), run_time=1.6)",
+    "when_to_use": "The default reveal for Text and MathTex. Pen-stroke style; feels like the text is being written. Snappier than FadeIn for short copy."
+  },
+  {
+    "id": "bar-chart-sort",
+    "category": "composition",
+    "name": "Bubble sort visualization",
+    "topic_keywords": [
+      "bubble sort",
+      "sorting algorithm",
+      "comparison",
+      "swap",
+      "in-place",
+      "computer science"
+    ],
+    "manim_primitives": [
+      "Rectangle",
+      "VGroup",
+      "Transform",
+      "set_color",
+      "animate.move_to"
+    ],
+    "duration_s": 13.0,
+    "code_path": "visualization_db/compositions/bar-chart-sort/code.py",
+    "render_path": "visualization_db/compositions/bar-chart-sort/render.mp4",
+    "snippet": "def make_bar(value, slot, n, baseline_y, slot_width=1.0, buff=0.25):\n    x = (slot - (n - 1) / 2) * (slot_width + buff)\n    return Rectangle(width=slot_width, height=value * 0.55,\n                     color=BLUE_C, fill_opacity=0.7).move_to([x, baseline_y + value * 0.275, 0])\n# Swap animation:\nself.play(\n    bars[i].animate.move_to([pos_ip[0], pos_i[1], 0]),\n    bars[i+1].animate.move_to([pos_i[0], pos_ip[1], 0]),\n)\nbars[i], bars[i+1] = bars[i+1], bars[i]",
+    "when_to_use": "Teaching sorting algorithms — show comparison-and-swap behavior on a small array of bars."
+  },
+  {
+    "id": "bayes-grid",
+    "category": "composition",
+    "name": "Bayes rule via 2×2 probability grid",
+    "topic_keywords": [
+      "bayes",
+      "conditional probability",
+      "joint probability",
+      "area model",
+      "eddy bayes",
+      "posterior"
+    ],
+    "manim_primitives": [
+      "Rectangle",
+      "VGroup",
+      "SurroundingRectangle",
+      "MathTex",
+      "LaggedStart",
+      "Indicate",
+      "tex_to_color_map"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/bayes-grid/code.py",
+    "render_path": "visualization_db/compositions/bayes-grid/render.mp4",
+    "snippet": "ab_rect = Rectangle(width=p_b * scale_x, height=p_a_given_b * scale_y,\n                    color=BLUE_C, fill_opacity=0.65)\nb_box = SurroundingRectangle(VGroup(ab_rect, nab_rect), color=YELLOW_D, buff=0.08)\neq = MathTex(\n    r\"P(A \\mid B) = \\frac{P(A,\\,B)}{P(B)}\",\n    tex_to_color_map={r\"P(A,\\,B)\": BLUE_C, r\"P(B)\": YELLOW_D},\n)\nself.play(Indicate(ab_rect, color=BLUE_C))",
+    "when_to_use": "Building intuition for conditional probability — that P(A|B) is just \"the fraction of column B that's also in row A\". This is the Eddy / area-model style that 3b1b's bayes-theorem video popularized."
+  },
+  {
+    "id": "complex-multiplication",
+    "category": "composition",
+    "name": "Complex multiplication = rotate + scale",
+    "topic_keywords": [
+      "complex numbers",
+      "multiplication",
+      "rotation",
+      "scaling",
+      "argument",
+      "modulus",
+      "polar form"
+    ],
+    "manim_primitives": [
+      "ComplexPlane",
+      "Arrow",
+      "MathTex",
+      "GrowArrow",
+      "Indicate"
+    ],
+    "duration_s": 10.0,
+    "code_path": "visualization_db/compositions/complex-multiplication/code.py",
+    "render_path": "visualization_db/compositions/complex-multiplication/render.mp4",
+    "snippet": "plane = ComplexPlane(x_range=[-3, 3, 1], y_range=[-3, 3, 1])\nz1 = complex(1, 1)\nz2 = complex(np.sqrt(2) * np.cos(np.deg2rad(60)), np.sqrt(2) * np.sin(np.deg2rad(60)))\nz3 = z1 * z2\na1 = Arrow(plane.n2p(0), plane.n2p(z1), color=BLUE_C, buff=0)\na3 = Arrow(plane.n2p(0), plane.n2p(z3), color=YELLOW_D, buff=0)\nself.play(GrowArrow(a1), GrowArrow(a3))",
+    "when_to_use": "Showing the geometric meaning of complex multiplication — magnitudes multiply, angles add. This is the foundation for understanding why complex roots of unity sit on a circle and why complex multiplication = 2D rotation."
+  },
+  {
+    "id": "derivative-tangent",
+    "category": "composition",
+    "name": "Derivative as tangent slope",
+    "topic_keywords": [
+      "derivative",
+      "slope",
+      "tangent",
+      "calculus",
+      "instantaneous rate",
+      "parabola",
+      "f prime"
+    ],
+    "manim_primitives": [
+      "Axes",
+      "axes.plot",
+      "ValueTracker",
+      "always_redraw",
+      "DecimalNumber",
+      "Line"
+    ],
+    "duration_s": 10.0,
+    "code_path": "visualization_db/compositions/derivative-tangent/code.py",
+    "render_path": "visualization_db/compositions/derivative-tangent/render.mp4",
+    "snippet": "x_tracker = ValueTracker(1.0)\ntangent = always_redraw(lambda: Line(\n    axes.c2p(x - 1.4, y + slope * (x - 1.4 - x)),\n    axes.c2p(x + 1.4, y + slope * (x + 1.4 - x)),\n    color=GREEN_C,\n))\nslope_value = DecimalNumber(x_tracker.get_value(), color=GREEN_C)\nslope_value.add_updater(lambda d: d.set_value(x_tracker.get_value()))\nself.play(x_tracker.animate.set_value(2.5), run_time=4)",
+    "when_to_use": "Explaining the derivative — that it's the slope of the tangent line at a point, that for f = ½x² the derivative *is* x. Show calculus intuition before the limit definition."
+  },
+  {
+    "id": "eigenvector-demo",
+    "category": "composition",
+    "name": "Eigenvectors stay on their line",
+    "topic_keywords": [
+      "eigenvector",
+      "eigenvalue",
+      "invariant direction",
+      "linear algebra",
+      "matrix transformation",
+      "span"
+    ],
+    "manim_primitives": [
+      "NumberPlane",
+      "Arrow",
+      "DashedLine",
+      "apply_matrix",
+      "Indicate"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/eigenvector-demo/code.py",
+    "render_path": "visualization_db/compositions/eigenvector-demo/render.mp4",
+    "snippet": "matrix = [[2, 1], [1, 2]]\neig_a = Arrow(plane.c2p(0, 0), plane.c2p(1, 1), color=YELLOW_D, buff=0)\nnon   = Arrow(plane.c2p(0, 0), plane.c2p(1, 0), color=BLUE_C,  buff=0)\nspan_a = DashedLine(plane.c2p(-2.5, -2.5), plane.c2p(2.5, 2.5), color=YELLOW_D)\nmoving = VGroup(plane, eig_a, eig_b, non)\nself.play(moving.animate.apply_matrix(matrix), run_time=2.6)\nself.play(Indicate(eig_a, color=YELLOW_D))   # still on its span",
+    "when_to_use": "Defining what an eigenvector *is* — a direction that the transformation only stretches/compresses, never rotates. Best paired with the matrix-transform composition (which establishes that matrices warp space)."
+  },
+  {
+    "id": "gradient-descent",
+    "category": "composition",
+    "name": "Gradient descent on a parabola",
+    "topic_keywords": [
+      "gradient descent",
+      "optimization",
+      "learning rate",
+      "convergence",
+      "minimum",
+      "calculus",
+      "machine learning"
+    ],
+    "manim_primitives": [
+      "Axes",
+      "axes.plot",
+      "Dot",
+      "Arrow",
+      "GrowArrow",
+      "Indicate"
+    ],
+    "duration_s": 10.0,
+    "code_path": "visualization_db/compositions/gradient-descent/code.py",
+    "render_path": "visualization_db/compositions/gradient-descent/render.mp4",
+    "snippet": "xs = [-2.5]\nwhile abs(xs[-1]) > 0.05 and len(xs) < 8:\n    xs.append(xs[-1] - lr * f_prime(xs[-1]))\ndots = [Dot(axes.c2p(x, f(x)), color=YELLOW_D) for x in xs]\narrows = [Arrow(d1.get_center(), d2.get_center(), color=GREEN_C, buff=0)\n          for d1, d2 in zip(dots, dots[1:])]\nfor arr, dot in zip(arrows, dots[1:]):\n    self.play(GrowArrow(arr), run_time=0.45)\n    self.play(FadeIn(dot), run_time=0.35)",
+    "when_to_use": "Showing how iterative optimization works — start somewhere, step in the negative-gradient direction, repeat until you converge to the minimum."
+  },
+  {
+    "id": "matrix-transform",
+    "category": "composition",
+    "name": "Matrix as linear transformation",
+    "topic_keywords": [
+      "matrix",
+      "linear transformation",
+      "basis vectors",
+      "i hat j hat",
+      "shear",
+      "scale",
+      "linear algebra"
+    ],
+    "manim_primitives": [
+      "NumberPlane",
+      "Arrow",
+      "apply_matrix",
+      "MathTex",
+      "GrowArrow",
+      "VGroup"
+    ],
+    "duration_s": 9.0,
+    "code_path": "visualization_db/compositions/matrix-transform/code.py",
+    "render_path": "visualization_db/compositions/matrix-transform/render.mp4",
+    "snippet": "plane = NumberPlane(x_range=[-5, 5, 1], y_range=[-3, 3, 1])\ni_hat = Arrow(plane.c2p(0,0), plane.c2p(1,0), color=GREEN_C, buff=0)\nj_hat = Arrow(plane.c2p(0,0), plane.c2p(0,1), color=RED_C, buff=0)\nmoving = VGroup(plane, i_hat, j_hat)\nself.play(moving.animate.apply_matrix([[1.5, 1.0], [0, 1.5]]), run_time=2.4)",
+    "when_to_use": "Linear algebra intuition — what a matrix *does* to space. Showing that a 2×2 matrix is a recipe for where î and ĵ go, and the rest of the plane comes along for the ride."
+  },
+  {
+    "id": "pythagorean-squares",
+    "category": "composition",
+    "name": "Pythagorean theorem with squares on sides",
+    "topic_keywords": [
+      "pythagorean theorem",
+      "pythagoras",
+      "right triangle",
+      "a squared b squared c squared",
+      "area decomposition",
+      "geometric proof"
+    ],
+    "manim_primitives": [
+      "Polygon",
+      "RightAngle",
+      "MathTex",
+      "TransformMatchingTex",
+      "DrawBorderThenFill",
+      "LaggedStart",
+      "Indicate"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/pythagorean-squares/code.py",
+    "render_path": "visualization_db/compositions/pythagorean-squares/render.mp4",
+    "snippet": "C = np.array([-0.5, -0.4, 0])\nP, Q = C + np.array([3*s, 0, 0]), C + np.array([0, 4*s, 0])\ntriangle = Polygon(C, P, Q, color=WHITE, stroke_width=3)\nsq_a = Polygon(C, P, P + np.array([0, -3*s, 0]), C + np.array([0, -3*s, 0]),\n               color=BLUE_C, fill_opacity=0.35)\n# ... sq_b on side b, sq_c on hypotenuse with outward perpendicular ...\neq1 = MathTex(\"a^2\", \"+\", \"b^2\", \"=\", \"c^2\")  # tokenize for TransformMatchingTex\nself.play(TransformMatchingTex(eq1, eq2_with_numbers))",
+    "when_to_use": "Explaining the Pythagorean theorem, area-based geometric proofs, \"the sum of squares on the legs equals the square on the hypotenuse\" — any time you want a *geometric* (not algebraic) intuition."
+  },
+  {
+    "id": "riemann-rectangles",
+    "category": "composition",
+    "name": "Riemann rectangles approximation",
+    "topic_keywords": [
+      "riemann sum",
+      "integration",
+      "area under curve",
+      "definite integral",
+      "calculus",
+      "approximation"
+    ],
+    "manim_primitives": [
+      "Axes",
+      "axes.plot",
+      "axes.get_riemann_rectangles",
+      "ReplacementTransform",
+      "LaggedStart"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/riemann-rectangles/code.py",
+    "render_path": "visualization_db/compositions/riemann-rectangles/render.mp4",
+    "snippet": "rects_coarse = axes.get_riemann_rectangles(\n    curve, x_range=[0, 3], dx=0.75, color=GREEN_C, fill_opacity=0.5,\n)\nrects_fine = axes.get_riemann_rectangles(\n    curve, x_range=[0, 3], dx=0.15, color=YELLOW_D, fill_opacity=0.5,\n)\nself.play(LaggedStart(*[FadeIn(r) for r in rects_coarse], lag_ratio=0.1))\nself.play(ReplacementTransform(rects_coarse, rects_fine))",
+    "when_to_use": "Introducing the definite integral — show that the area under y = x² from 0 to 3 can be approximated by rectangles, and gets more accurate as the rectangles get thinner."
+  },
+  {
+    "id": "taylor-series",
+    "category": "composition",
+    "name": "Taylor series approximating sin(x)",
+    "topic_keywords": [
+      "taylor series",
+      "polynomial approximation",
+      "sin x",
+      "calculus",
+      "convergence",
+      "maclaurin"
+    ],
+    "manim_primitives": [
+      "Axes",
+      "axes.plot",
+      "MathTex",
+      "Transform",
+      "Create",
+      "Indicate"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/taylor-series/code.py",
+    "render_path": "visualization_db/compositions/taylor-series/render.mp4",
+    "snippet": "sin_curve = axes.plot(np.sin, color=BLUE_C, x_range=[-PI, PI])\nt1 = axes.plot(lambda x: x, color=YELLOW_D, x_range=[-PI, PI])\nt3 = axes.plot(lambda x: x - x**3/6, color=GREEN_C, x_range=[-PI, PI])\nself.play(Create(t1), Write(t1_eq))\nself.play(Create(t3), Transform(t1_eq, t3_eq), t1.animate.set_stroke(opacity=0.35))",
+    "when_to_use": "Showing how Taylor polynomials approximate a smooth function — degree-1 matches only at the origin, degree-3 widens the match, degree-5 nearly nails it across [-π, π]."
+  },
+  {
+    "id": "unit-circle-sine",
+    "category": "composition",
+    "name": "Unit circle → sine wave",
+    "topic_keywords": [
+      "sine",
+      "sine wave",
+      "unit circle",
+      "trigonometry",
+      "theta",
+      "angle",
+      "y coordinate"
+    ],
+    "manim_primitives": [
+      "Circle",
+      "Axes",
+      "ValueTracker",
+      "always_redraw",
+      "DashedLine",
+      "Line",
+      "Dot",
+      "axes.plot"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/unit-circle-sine/code.py",
+    "render_path": "visualization_db/compositions/unit-circle-sine/render.mp4",
+    "snippet": "theta = ValueTracker(0.0)\nmoving_dot = always_redraw(\n    lambda: Dot(circle_center + r * np.array([np.cos(theta.get_value()),\n                                              np.sin(theta.get_value()), 0]),\n                color=YELLOW_D)\n)\nsine_curve = always_redraw(\n    lambda: axes.plot(np.sin, x_range=[0, max(theta.get_value(), 0.001)],\n                      color=YELLOW_D)\n)\nself.play(theta.animate.set_value(2 * PI), run_time=6.0, rate_func=linear)",
+    "when_to_use": "Explaining trigonometry — what sine *is*, why it's periodic, why amplitude is between -1 and 1, how the unit circle definition matches the wave plot."
+  },
+  {
+    "id": "vector-addition",
+    "category": "composition",
+    "name": "Tip-to-tail vector addition",
+    "topic_keywords": [
+      "vector addition",
+      "tip to tail",
+      "parallelogram",
+      "resultant",
+      "sum of vectors",
+      "linear algebra"
+    ],
+    "manim_primitives": [
+      "NumberPlane",
+      "Arrow",
+      "GrowArrow",
+      "Transform",
+      "DashedLine",
+      "Indicate"
+    ],
+    "duration_s": 11.0,
+    "code_path": "visualization_db/compositions/vector-addition/code.py",
+    "render_path": "visualization_db/compositions/vector-addition/render.mp4",
+    "snippet": "a_arrow = Arrow(plane.c2p(0,0), plane.c2p(2,1), color=BLUE_C, buff=0)\nb_arrow = Arrow(plane.c2p(0,0), plane.c2p(1,2), color=GREEN_C, buff=0)\nb_arrow_shifted = Arrow(plane.c2p(2,1), plane.c2p(3,3), color=GREEN_C, buff=0)\nc_arrow = Arrow(plane.c2p(0,0), plane.c2p(3,3), color=YELLOW_D, buff=0)\nself.play(Transform(b_arrow, b_arrow_shifted))\nself.play(GrowArrow(c_arrow))",
+    "when_to_use": "Showing the geometric construction of a + b. Two distinct visual conventions: tip-to-tail (move b's tail to a's tip) and parallelogram (a and b from common origin, sum is the diagonal). This composition shows both."
+  }
+]

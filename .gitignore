@@ -1,0 +1,39 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.Python
+*.egg-info/
+
+# Manim auto-generated cache (regenerated on every render)
+media/
+
+# Pipeline scratch (vision-QA frames + per-section work + per-section audio
+# created next to each output video). Hidden by leading dot, but cleaning
+# them up explicitly anyway.
+output/.*_qa_frames/
+output/.*_sync_frames/
+output/*_section_work/
+output/audio_sections/
+
+# Visualization-DB scratch (manim renders into per-entry _media before we
+# copy the final mp4 out)
+visualization_db/**/_media/
+visualization_db/_render*.log
+
+# Generated explainer artifacts — keep the output/ directory in git
+# (via .gitkeep) but ignore every render that lands inside it.
+output/*
+!output/.gitkeep
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
