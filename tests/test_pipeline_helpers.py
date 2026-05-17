@@ -54,7 +54,8 @@ class TestBuildPlannerExtra(unittest.TestCase):
             user_prompt="Pythagorean theorem",
         )
         self.assertIn("EXTERNAL GRAPHICS", result)
-        self.assertIn("MAY populate", result)
+        # New directive uses "SHOULD populate" (default-ON policy)
+        self.assertIn("SHOULD populate", result)
 
     def test_graphics_enabled_with_trigger_says_mandatory(self):
         result = _build_planner_extra(

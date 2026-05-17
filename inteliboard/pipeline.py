@@ -168,10 +168,29 @@ def _build_planner_extra(
             )
         else:
             parts.append(
-                "EXTERNAL GRAPHICS ARE ENABLED. You MAY populate `external_graphics` "
-                "on sections where a matplotlib chart, Wikimedia stock image, or "
-                "Iconify SVG icon would explain better than pure Manim primitives. "
-                "Skip the field if the topic is purely mathematical."
+                "EXTERNAL GRAPHICS ARE ENABLED.\n"
+                "**Default-ON policy** — you SHOULD populate `external_graphics` "
+                "on at least one section unless every section is purely "
+                "mathematical-abstract (axes + curves + symbols only).\n\n"
+                "Concrete prompts to populate `external_graphics`:\n"
+                " • **`chart`** — when a section mentions data, statistics, a "
+                "   distribution, comparison, or shows numeric values "
+                "   (use `kind=chart` with a `chart_spec`).\n"
+                " • **`stock_image`** — when narration names ANY concrete "
+                "   real-world entity (a country, an animal, an organ, a "
+                "   landmark, a product, a person, a planet, an instrument, "
+                "   a vehicle, a food, a logo, a historical figure...). "
+                "   Don't make the viewer imagine — show.\n"
+                " • **`icon`** — when a section needs a recognisable diagrammatic "
+                "   symbol (an arrow, a checkmark, a cog, a brain, a heart — "
+                "   anything Iconify has). Use `query='set:name'` like "
+                "   `heroicons:academic-cap` or `mdi:atom`.\n\n"
+                "Skipping `external_graphics` entirely is ONLY appropriate "
+                "for pure-math derivations (algebra manipulation, geometric "
+                "proofs, abstract calculus). Even there, an icon or chart "
+                "often helps. The vision LLM vets every fetched asset, so "
+                "an irrelevant request is automatically dropped — there is "
+                "no downside to requesting one."
             )
     return "\n\n".join(parts)
 
@@ -295,6 +314,26 @@ def run_pipeline(
                 + ".",
                 flush=True,
             )
+        else:
+            # enable_graphics was on but the planner returned zero
+            # external_graphics requests. Surface this loudly — most of
+            # the time it means the prompt is genuinely abstract-math
+            # and Manim primitives are the right tool; sometimes it's
+            # the planner being lazy and the user wanted images.
+            print(
+                "[graphics] enable_graphics=True but the planner requested "
+                "no external assets. Pure-Manim render. If you expected "
+                "images, rephrase the prompt to mention a concrete entity "
+                "(e.g. 'show an image of a neuron' / 'plot a bar chart of "
+                "GDP') or enable best-of-N so a sibling candidate may try.",
+                flush=True,
+            )
+    elif not enable_graphics:
+        print(
+            "[graphics] disabled — set `enable_graphics=True` to allow "
+            "matplotlib charts / Wikimedia images / Iconify icons.",
+            flush=True,
+        )
 
     # ─── TTS (audio-first) ───
     section_audio: list[dict] = []

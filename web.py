@@ -270,6 +270,12 @@ STYLE_CHOICES = [
 
 NUM_Q_SLOTS = 5
 
+# Maximum number of best-of-N candidate videos we render in parallel.
+# The Advanced-settings slider has max=4; we pre-create one
+# `gr.Video` widget for each so the UI can surface ranked candidates
+# without recreating components at runtime.
+MAX_N_PARALLEL = 4
+
 _CSS = """
 /* Status banner + questions panel — strip ALL Gradio chrome (background,
    border, shadow) from the wrapper AND every descendant container so the
@@ -561,11 +567,12 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                          "rubric dimension. Off by default.",
                 )
                 enable_graphics = gr.Checkbox(
-                    value=False, label="External graphics",
+                    value=True, label="External graphics",
                     info="Let the planner request matplotlib charts, "
-                         "Wikimedia stock images, or Iconify SVG icons per "
-                         "section. Each is vetted by the vision LLM before "
-                         "use. Off by default.",
+                         "Wikimedia / Pollinations.ai stock images, or "
+                         "Iconify SVG icons per section. Each is vetted "
+                         "by the vision LLM before use. ON by default — "
+                         "uncheck for pure-Manim videos.",
                 )
 
             cost_label = gr.Markdown(
@@ -576,16 +583,25 @@ with gr.Blocks(title="InteliBoard AI") as demo:
 
         # ─────────────────────── RIGHT: feedback panel ───────────────────────
         with gr.Column(scale=1, min_width=380):
-            # Video lives at the TOP of the right column (above status /
-            # questions) so when rendering finishes the explainer sits at
-            # the very top of the right side, level with the prompt
-            # textbox on the left. Hidden until a result is ready.
-            output = gr.Video(
-                label="Generated explainer",
-                autoplay=False,
-                visible=False,
-                elem_id="ib-output-video",
-            )
+            # Video widgets live at the TOP of the right column (above
+            # status / questions) so when rendering finishes the
+            # explainer sits at the very top of the right side, level
+            # with the prompt textbox on the left. With best-of-N=K we
+            # render up to K candidates and surface them as a stack of
+            # video widgets, BEST FIRST. Up to MAX_N_PARALLEL widgets
+            # are pre-created hidden; the on_generate handler shows the
+            # ones that have a ranked path and labels them by rank.
+            outputs: list[gr.Video] = []
+            for _i in range(MAX_N_PARALLEL):
+                _label = "Generated explainer" if _i == 0 else f"Candidate #{_i + 1}"
+                outputs.append(gr.Video(
+                    label=_label,
+                    autoplay=False,
+                    visible=False,
+                    elem_id=f"ib-output-video-{_i}",
+                ))
+            # Alias for back-compat with the rest of this file.
+            output = outputs[0]
 
             status_md = gr.Markdown(
                 "### Ready\nFill in a concept on the left, pick your settings, and click **Create Video**.",
@@ -642,7 +658,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
             create_btn: gr.update(value="Generating questions…", interactive=False, variant="secondary"),
             generate_btn: gr.update(visible=False),
             questions_col: gr.update(visible=False),
-            output: gr.update(visible=False, value=None),
+            **{v: gr.update(visible=False, value=None) for v in outputs},
             status_md: gr.update(value=_status_html(
                 "Generating clarifying questions",
                 "Asking the planning model what it needs to know about this concept. "
@@ -690,7 +706,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
             ), visible=True),
             questions_col: gr.update(visible=True),
             generate_btn: gr.update(value="Generate Video", interactive=True, variant="primary", visible=True),
-            output: gr.update(visible=False),
+            **{v: gr.update(visible=False) for v in outputs},
         }
         for i, (q_md, q_radio, q_text) in enumerate(q_widgets):
             if i < len(questions):
@@ -734,13 +750,17 @@ with gr.Blocks(title="InteliBoard AI") as demo:
             generate_btn: gr.update(value="Rendering…", interactive=False, variant="secondary"),
             questions_col: gr.update(visible=False),
             status_md: gr.update(value=_status_spinner("Rendering"), visible=True),
-            output: gr.update(visible=False, value=None),
+            # Hide every output slot at the start of a render.
+            **{v: gr.update(visible=False, value=None) for v in outputs},
         }
 
         answers = _collect_answers(questions_state_val or [], qa_values)
         extra_context = format_answers(answers)
 
         n_par = max(1, int(n_parallel_val or 1))
+        # Final list of MP4 paths to surface (best-first). For N=1 it's
+        # a single entry; for N>1 it's the judge-ranked candidates.
+        ranked_paths: list[Path] = []
         try:
             if n_par == 1:
                 mp4 = run_pipeline(
@@ -766,10 +786,11 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                     enable_graphics=bool(enable_graphics_val),
                     extra_context=extra_context,
                 )
+                ranked_paths = [mp4]
             else:
                 # Best-of-N: render N candidates in parallel sub-output-dirs
                 # so each gets its own scene file + media tree. Then a
-                # judge ranks them and we surface the best one.
+                # judge ranks them and we surface them best-first.
                 def _one_run(i: int) -> Path:
                     sub_dir = OUTPUT_DIR / f"candidate_{i}"
                     return run_pipeline(
@@ -809,7 +830,8 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                     raise RenderFailedError(
                         ranked.summary, Path("(no candidates produced)"),
                     )
-                mp4 = ranked.ordered_paths[0]
+                ranked_paths = list(ranked.ordered_paths)
+                mp4 = ranked_paths[0]
                 print(f"[best-of-N] {ranked.summary}", flush=True)
                 for rk, (p, r) in enumerate(
                     zip(ranked.ordered_paths, ranked.rationales)
@@ -820,7 +842,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                 create_btn: gr.update(value="Create Video", interactive=True, variant="primary"),
                 generate_btn: gr.update(value="Try Again", interactive=True, variant="primary"),
                 status_md: gr.update(value=_status_error("Render failed after retries", str(e)), visible=True),
-                output: gr.update(visible=False),
+                **{v: gr.update(visible=False) for v in outputs},
             }
             return
         except Exception as e:
@@ -828,19 +850,40 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                 create_btn: gr.update(value="Create Video", interactive=True, variant="primary"),
                 generate_btn: gr.update(value="Try Again", interactive=True, variant="primary"),
                 status_md: gr.update(value=_status_error("Pipeline error", str(e)), visible=True),
-                output: gr.update(visible=False),
+                **{v: gr.update(visible=False) for v in outputs},
             }
             return
 
-        # Done. Hide questions + status panel entirely so the video sits
-        # flush with the top of the right column (no empty margin).
-        yield {
+        # Done. Hide questions + status panel entirely so the video stack
+        # sits flush with the top of the right column. Populate each
+        # output slot with the corresponding ranked candidate; leave the
+        # unused slots hidden.
+        final_updates: dict = {
             create_btn: gr.update(value="Create Another Video", interactive=True, variant="primary"),
             generate_btn: gr.update(visible=False),
             questions_col: gr.update(visible=False),
             status_md: gr.update(value="", visible=False),
-            output: gr.update(value=str(mp4), visible=True),
         }
+        for slot_idx, vid in enumerate(outputs):
+            if slot_idx < len(ranked_paths):
+                # Re-label by rank when there's more than one candidate
+                # so the user can tell which is the judge's #1.
+                if len(ranked_paths) > 1:
+                    label = (
+                        "🏆 Best of " + str(len(ranked_paths))
+                        if slot_idx == 0
+                        else f"Candidate #{slot_idx + 1}"
+                    )
+                else:
+                    label = "Generated explainer"
+                final_updates[vid] = gr.update(
+                    value=str(ranked_paths[slot_idx]),
+                    visible=True,
+                    label=label,
+                )
+            else:
+                final_updates[vid] = gr.update(visible=False, value=None)
+        yield final_updates
 
     # ─────────────────────── live cost preview ───────────────────────
     # Recomputes whenever any cost-affecting field changes.
@@ -906,7 +949,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
         fn=on_create,
         inputs=[prompt, difficulty, length, style, planning_model],
         outputs=[
-            create_btn, generate_btn, questions_col, output, status_md,
+            create_btn, generate_btn, questions_col, *outputs, status_md,
             questions_state, *qa_io_components,
         ],
         show_progress="hidden",
@@ -928,7 +971,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
             *qa_input_components,
         ],
         outputs=[
-            create_btn, generate_btn, questions_col, output, status_md,
+            create_btn, generate_btn, questions_col, *outputs, status_md,
         ],
         show_progress="hidden",
         api_visibility="private",
