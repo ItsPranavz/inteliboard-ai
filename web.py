@@ -504,9 +504,9 @@ with gr.Blocks(title="InteliBoard AI") as demo:
 
             with gr.Row():
                 quality = gr.Radio(
-                    choices=["l", "m", "h"], value="m",
+                    choices=["l", "m", "h"], value="l",
                     label="Quality",
-                    info="l = 480p · m = 720p · h = 1080p",
+                    info="l = 480p15 (fast, ~30s) · m = 720p30 · h = 1080p60",
                 )
 
             with gr.Row():
@@ -532,7 +532,7 @@ with gr.Blocks(title="InteliBoard AI") as demo:
                     value=DEFAULT_PRECHECK_MODEL, label="Asset-vetting model",
                 )
                 max_retries = gr.Slider(
-                    minimum=0, maximum=5, value=2, step=1,
+                    minimum=0, maximum=3, value=1, step=1,
                     label="Repair retries",
                 )
                 n_parallel = gr.Slider(

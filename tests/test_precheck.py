@@ -7,15 +7,11 @@ from inteliboard.precheck import (
     PrecheckIssue,
     PrecheckReport,
     check_narration_3d_promise,
-    count_next_section_calls,
-    estimate_per_section_durations,
     estimate_scene_duration,
     find_forbidden_latex_calls,
-    find_missing_section_cleanup,
     format_for_repair,
     patch_implicit_latex,
     static_check,
-    trailing_wait_per_section,
 )
 
 
@@ -93,22 +89,6 @@ class TestStaticCheck(unittest.TestCase):
         # 1.0 + 1.0 + 0.5 + 1.5 + 2.0 = 6.0
         self.assertAlmostEqual(d, 6.0, places=1)
 
-    def test_per_section_durations(self):
-        ds = estimate_per_section_durations(CLEAN_CODE)
-        self.assertEqual(len(ds), 2)
-        self.assertGreater(ds[0], 0)
-        self.assertGreater(ds[1], 0)
-
-    def test_count_next_section_calls(self):
-        self.assertEqual(count_next_section_calls(CLEAN_CODE), 1)
-        self.assertEqual(count_next_section_calls(CODE_2D_PROMISES_3D), 0)
-
-    def test_trailing_wait(self):
-        ts = trailing_wait_per_section(CLEAN_CODE)
-        self.assertEqual(len(ts), 2)
-        # Second section ends with self.wait(2.0)
-        self.assertAlmostEqual(ts[1], 2.0, places=1)
-
 
 class TestForbiddenLatex(unittest.TestCase):
     def test_finds_mathtex_tex_transform(self):
@@ -160,16 +140,6 @@ class S(Scene):
         self.assertEqual(applied, [])
 
 
-class TestSectionCleanup(unittest.TestCase):
-    def test_finds_missing_cleanup(self):
-        issues = find_missing_section_cleanup(CODE_MISSING_CLEANUP)
-        self.assertEqual(len(issues), 1)
-        self.assertIn("part2", issues[0])
-
-    def test_clean_boundary_passes(self):
-        self.assertEqual(find_missing_section_cleanup(CLEAN_CODE), [])
-
-
 class TestNarration3dPromise(unittest.TestCase):
     def test_2d_code_with_3d_narration_flags(self):
         issues = check_narration_3d_promise(
@@ -216,11 +186,6 @@ class TestStaticCheckWithFlags(unittest.TestCase):
         )
         latex_issues = [i for i in rep.issues if i.kind == "latex_missing"]
         self.assertEqual(latex_issues, [])
-
-    def test_missing_cleanup_flagged(self):
-        rep = static_check(CODE_MISSING_CLEANUP, narration="hello")
-        cleanup_issues = [i for i in rep.issues if i.kind == "missing_cleanup"]
-        self.assertGreater(len(cleanup_issues), 0)
 
     def test_3d_promise_flagged(self):
         rep = static_check(

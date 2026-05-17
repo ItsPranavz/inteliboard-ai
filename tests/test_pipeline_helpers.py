@@ -75,9 +75,9 @@ class TestBuildPlannerExtra(unittest.TestCase):
 
 class TestConstants(unittest.TestCase):
     def test_defaults_fit_budget(self):
-        # Sanity: budget caps tight enough for <$0.50/run even with the
-        # Sonnet 4.6 + Gemini Pro defaults.
-        self.assertLessEqual(DEFAULT_MAX_RETRIES, 2)
+        # Tight retry budgets → sub-1-minute typical generation on
+        # 480p15, ~$0.10 per render with the deepseek + flash defaults.
+        self.assertLessEqual(DEFAULT_MAX_RETRIES, 1)
         self.assertLessEqual(MAX_PRE_RENDER_ITERS, 1)
 
 

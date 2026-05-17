@@ -73,7 +73,12 @@ def render_scene(
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     if media_dir is None:
-        media_dir = output_dir.parent / "media"
+        # CRITICAL: nest media INSIDE the output_dir so parallel renders
+        # (e.g., best-of-N candidates sharing the parent OUTPUT_DIR)
+        # never collide on the same Manim media tree. Pre-2026-05 default
+        # used `output_dir.parent / "media"`, which silently dropped one
+        # of two candidates when both wrote the same scene_name.
+        media_dir = output_dir / ".manim_media"
     media_dir = Path(media_dir).resolve()
 
     scene_file = output_dir / f"{scene_name}.py"

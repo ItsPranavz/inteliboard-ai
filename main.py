@@ -25,8 +25,9 @@ def main() -> int:
         "prompt",
         help='The concept to explain, e.g. "explain the Pythagorean theorem".',
     )
-    parser.add_argument("--quality", choices=["l", "m", "h"], default="m",
-                        help="Render quality: l=480p15, m=720p30 (default), h=1080p60.")
+    parser.add_argument("--quality", choices=["l", "m", "h"], default="l",
+                        help="Render quality: l=480p15 (default, fast ~30s), "
+                             "m=720p30, h=1080p60.")
     parser.add_argument("--model", default=None,
                         help="Code-gen model. Defaults to $INTELIBOARD_MODEL or deepseek/deepseek-v3.2.")
     parser.add_argument("--planning-model", default=None,

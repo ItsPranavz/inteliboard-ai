@@ -79,18 +79,17 @@ from .tts import (
 # models. Bumping these is rarely worth it — research shows that >2
 # repair iterations have rapidly diminishing returns.
 
-# How many text-only repair iterations to spend BEFORE the first render
-# (cheap; static-check + repair model only). 1 — under the higher-end
-# default models (Claude Sonnet 4.6) each pre-render repair is ~$0.10,
-# so one extra pass is worth it but two would blow the per-render budget.
+# How many text-only repair iterations to spend BEFORE the first render.
+# 1 — one chance to fix obvious static-check issues (LaTeX, axis-range,
+# 3D mismatch) before the first render. Each pass is ~1-3s of repair-
+# model time so it's a worthwhile investment.
 MAX_PRE_RENDER_ITERS = 1
 
-# How many post-render repair cycles to allow per render attempt. Each
-# is one full code-gen + render + QA loop. The outer `max_retries`
-# parameter caps the same thing from the caller's side — we just floor
-# at 2 here regardless. Set conservatively to fit under the $0.50/run
-# ceiling with the Sonnet 4.6 default.
-DEFAULT_MAX_RETRIES = 2
+# Post-render repair attempts per render. Each is one full code-gen +
+# render + QA cycle (~30-90s wall-clock). Target sub-1-minute typical
+# generation → keep at 1 so a clean first pass ships immediately and
+# one bad pass gets at most one retry.
+DEFAULT_MAX_RETRIES = 1
 
 
 # Trigger phrases that REQUIRE the planner to populate external_graphics

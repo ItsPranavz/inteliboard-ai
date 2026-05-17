@@ -11,11 +11,6 @@ from inteliboard.schema import (
     PLAN_SCHEMA,
     SECTION_ROLES,
 )
-from inteliboard.semantic_qa import (
-    FRAMES_PER_SECTION,
-    SEMANTIC_PASS_THRESHOLD,
-    identify_key_sections,
-)
 from inteliboard.viz_catalog import (
     PATTERN_VOCAB,
     ROLE_VOCAB,
@@ -44,40 +39,6 @@ class TestSchema(unittest.TestCase):
 
     def test_manifest_roles(self):
         self.assertEqual(set(MANIFEST_ROLES), {"subject", "reference", "label", "annotation"})
-
-
-class TestSemanticQA(unittest.TestCase):
-    def test_frames_per_section_tuned_for_budget(self):
-        # 2 frames/section: early-mid + late. Whole-video overlap sweep
-        # covers the in-betweens. Keeps Gemini Pro QA spend bounded.
-        self.assertEqual(FRAMES_PER_SECTION, 2)
-
-    def test_pass_threshold(self):
-        # 7/10 — anything below means materially wrong shape.
-        self.assertEqual(SEMANTIC_PASS_THRESHOLD, 7)
-
-    def test_identify_key_sections_insight_beat(self):
-        plan = {"plan": {"sections": [
-            {"role": "hook", "insight_beat": False},
-            {"role": "reveal", "insight_beat": True, "narration": "x" * 200},
-        ]}}
-        self.assertEqual(identify_key_sections(plan), [1])
-
-    def test_identify_key_sections_with_axes(self):
-        plan = {"plan": {"sections": [
-            {"role": "build", "primitive_manifest": [{"mobject": "Axes"}]},
-        ]}}
-        self.assertEqual(identify_key_sections(plan), [0])
-
-    def test_identify_key_sections_with_external_graphics(self):
-        plan = {"plan": {"sections": [
-            {"role": "setup", "external_graphics": [{"kind": "stock_image"}]},
-        ]}}
-        self.assertEqual(identify_key_sections(plan), [0])
-
-    def test_empty_plan(self):
-        self.assertEqual(identify_key_sections({}), [])
-        self.assertEqual(identify_key_sections({"plan": {"sections": []}}), [])
 
 
 class TestCatalog(unittest.TestCase):
@@ -124,7 +85,7 @@ class TestImports(unittest.TestCase):
             "inteliboard.renderer", "inteliboard.tts", "inteliboard.section_mux",
             "inteliboard.questions", "inteliboard.schema", "inteliboard.planning",
             "inteliboard.viz_catalog", "inteliboard.graphics", "inteliboard.prompts",
-            "inteliboard.precheck", "inteliboard.qa", "inteliboard.semantic_qa",
+            "inteliboard.precheck", "inteliboard.qa",
             "inteliboard.overlap_check", "inteliboard.sync_check",
             "inteliboard.pipeline",
         ]
