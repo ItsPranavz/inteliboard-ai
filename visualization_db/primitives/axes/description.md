@@ -5,6 +5,8 @@ name: Axes with plotted function
 topic_keywords: [axes, graph, function plot, calculus, derivative, integral, parabola]
 manim_primitives: [Axes, axes.plot, MathTex, Create, Write]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Axes with plotted function

@@ -5,6 +5,8 @@ name: Pythagorean theorem with squares on sides
 topic_keywords: [pythagorean theorem, pythagoras, right triangle, a squared b squared c squared, area decomposition, geometric proof]
 manim_primitives: [Polygon, RightAngle, MathTex, TransformMatchingTex, DrawBorderThenFill, LaggedStart, Indicate]
 duration_s: 11
+narrative_pattern: before-after-split
+pedagogical_role: proof
 ---
 
 # Pythagorean Theorem (squares-on-sides)

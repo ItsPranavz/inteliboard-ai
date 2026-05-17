@@ -5,6 +5,8 @@ name: MathTex equation
 topic_keywords: [mathtex, equation, formula, latex, math notation]
 manim_primitives: [MathTex, Write, set_color_by_tex]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # MathTex equation

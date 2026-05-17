@@ -5,6 +5,8 @@ name: Brace (dimension annotation)
 topic_keywords: [brace, dimension, label, span, length, height, this term]
 manim_primitives: [Brace, GrowFromCenter, get_text]
 duration_s: 8
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Brace

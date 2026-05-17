@@ -12,10 +12,13 @@ from ._call import call_json
 from .schema import MANIM_SCENE_SCHEMA
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-# DeepSeek V3.1 is the cost/quality winner for Manim code generation:
-# ~$0.003/call, supports json_schema, no reasoning-token surcharge.
-# Override per-call with --model or via $INTELIBOARD_MODEL.
-DEFAULT_MODEL = "deepseek/deepseek-chat-v3.1"
+# Default code-gen model — DeepSeek v3.2. Real-world Manim runs with
+# Claude Sonnet 4.6 cost ~$1.50/render with only a small quality bump
+# vs. v3.2 (~$0.20/render). v3.2 supports json_schema, has no reasoning
+# surcharge, and produces solid Manim. Repairs escalate to a smarter
+# multimodal model (Claude Haiku 4.5) so we keep the smart model for the
+# part of the loop where it matters most.
+DEFAULT_MODEL = "deepseek/deepseek-v3.2"
 
 # How many leading messages are static across calls (system + few-shot user
 # + few-shot assistant). Their content gets a cache_control marker so
@@ -67,7 +70,7 @@ def generate_scene(
     *,
     temperature: float = 0.4,
     timeout: float = 180.0,
-    max_tokens: int = 8000,
+    max_tokens: int = 16000,
     enable_cache: bool = True,
 ) -> dict[str, str]:
     """Call the LLM with strict JSON schema enforcement.

@@ -5,6 +5,8 @@ name: NumberLine with moving Dot
 topic_keywords: [number line, real numbers, sequence, inequality, scalar, real axis]
 manim_primitives: [NumberLine, Dot, DecimalNumber, always_redraw, n2p, p2n]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # NumberLine with moving Dot

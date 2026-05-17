@@ -5,6 +5,8 @@ name: Unit circle → sine wave
 topic_keywords: [sine, sine wave, unit circle, trigonometry, theta, angle, y coordinate]
 manim_primitives: [Circle, Axes, ValueTracker, always_redraw, DashedLine, Line, Dot, axes.plot]
 duration_s: 11
+narrative_pattern: parameter-sweep
+pedagogical_role: derivation
 ---
 
 # Unit Circle → Sine Wave

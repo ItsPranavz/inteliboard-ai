@@ -5,6 +5,8 @@ name: Polygon
 topic_keywords: [polygon, custom shape, vertices, irregular, concave, closed path]
 manim_primitives: [Polygon, VGroup, set_color_by_gradient, DrawBorderThenFill]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Polygon

@@ -5,6 +5,8 @@ name: Text mobject
 topic_keywords: [text, label, title, caption, prose, on-screen-text]
 manim_primitives: [Text, Write, FadeIn, FadeOut]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Text mobject

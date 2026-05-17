@@ -5,6 +5,8 @@ name: Square
 topic_keywords: [square, tile, grid cell, area, side length, a squared]
 manim_primitives: [Square, Brace, MathTex, arrange_in_grid, DrawBorderThenFill]
 duration_s: 8
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Square

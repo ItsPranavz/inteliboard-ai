@@ -5,6 +5,8 @@ name: Complex multiplication = rotate + scale
 topic_keywords: [complex numbers, multiplication, rotation, scaling, argument, modulus, polar form]
 manim_primitives: [ComplexPlane, Arrow, MathTex, GrowArrow, Indicate]
 duration_s: 10
+narrative_pattern: parameter-sweep
+pedagogical_role: derivation
 ---
 
 # Complex Multiplication = Rotate + Scale

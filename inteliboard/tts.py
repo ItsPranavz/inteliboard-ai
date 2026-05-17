@@ -92,12 +92,58 @@ def synthesize_with_timestamps(
     return output_path, word_times
 
 
+def _append_silence(audio_path: Path, silence_s: float) -> None:
+    """Append `silence_s` seconds of silence to an MP3 in place via ffmpeg.
+
+    Used to extend the `insight_beat` section's audio with a silent dwell
+    so the renderer holds the reveal frame after narration ends. Skips
+    quietly if ffmpeg isn't available or the operation fails.
+    """
+    if silence_s <= 0.0:
+        return
+    if not shutil.which("ffmpeg"):
+        return
+    audio_path = Path(audio_path)
+    if not audio_path.is_file():
+        return
+    out_tmp = audio_path.with_suffix(audio_path.suffix + ".padded")
+    # Generate silence + concatenate via filter_complex. Output as mp3 to
+    # preserve the original codec.
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(audio_path),
+        "-f", "lavfi", "-t", f"{silence_s:.3f}", "-i", "anullsrc=r=24000:cl=mono",
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[a]",
+        "-map", "[a]",
+        "-c:a", "libmp3lame", "-b:a", "128k",
+        "-loglevel", "error",
+        str(out_tmp),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode == 0 and out_tmp.is_file():
+        out_tmp.replace(audio_path)
+    else:
+        # Cleanup any leftover temp file; leave the original untouched.
+        try:
+            out_tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+# Default silent dwell after the reveal narration on an insight_beat section.
+# Half the magic of 3B1B is the silent hold on the reveal frame — see
+# MANIM_SKILL §6c (pacing-by-role) and PLANNING_SKILL §11.
+INSIGHT_BEAT_DWELL_S = 1.5
+
+
 def synthesize_per_section(
     section_narrations: list[str],
     output_dir: Path,
     base_name: str,
     voice: str = DEFAULT_VOICE,
     rate: str = "+0%",
+    insight_beat_flags: list[bool] | None = None,
+    dwell_s: float = INSIGHT_BEAT_DWELL_S,
 ) -> list[dict]:
     """Synthesize each section's narration to its own mp3, return per-section info.
 
@@ -106,12 +152,23 @@ def synthesize_per_section(
       - narration: str
       - audio_path: Path
       - duration_s: float (measured via ffprobe)
+      - insight_beat: bool (whether `dwell_s` of trailing silence was appended)
 
     Returns one entry per non-empty narration. Sections with empty narration
     are skipped (an empty visual-only section is fine).
+
+    `insight_beat_flags` (optional): parallel list of booleans. When the
+    flag at index i is True, `dwell_s` seconds of trailing silence are
+    appended to that section's mp3 — the post-reveal dwell. Code-gen is
+    instructed (via `summarize_plan_for_codegen`) NOT to animate during
+    that dwell, so the reveal frame is held silently.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    flags = list(insight_beat_flags or [])
+    while len(flags) < len(section_narrations):
+        flags.append(False)
 
     results: list[dict] = []
     for idx, text in enumerate(section_narrations):
@@ -122,10 +179,14 @@ def synthesize_per_section(
                 "narration": "",
                 "audio_path": None,
                 "duration_s": 0.0,
+                "insight_beat": False,
             })
             continue
         audio_path = output_dir / f"{base_name}.section_{idx:02d}.mp3"
         synthesize(text, audio_path, voice=voice, rate=rate)
+        is_insight = bool(flags[idx])
+        if is_insight and dwell_s > 0.0:
+            _append_silence(audio_path, dwell_s)
         try:
             dur = _ffprobe_duration(audio_path)
         except Exception:
@@ -135,6 +196,7 @@ def synthesize_per_section(
             "narration": text,
             "audio_path": audio_path,
             "duration_s": float(dur),
+            "insight_beat": is_insight,
         })
     return results
 

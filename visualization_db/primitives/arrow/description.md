@@ -5,6 +5,8 @@ name: Arrow / DoubleArrow / CurvedArrow
 topic_keywords: [arrow, directed flow, causality, mapping, transformation, transition]
 manim_primitives: [Arrow, DoubleArrow, CurvedArrow, GrowArrow]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Arrow / DoubleArrow / CurvedArrow

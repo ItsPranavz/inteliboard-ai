@@ -5,6 +5,8 @@ name: NumberPlane (2D coordinate grid)
 topic_keywords: [number plane, coordinate grid, basis vectors, linear algebra, 2d coordinate system]
 manim_primitives: [NumberPlane, Arrow, GrowArrow, c2p]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # NumberPlane (2D coordinate grid)

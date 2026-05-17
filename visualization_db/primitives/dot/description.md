@@ -5,6 +5,8 @@ name: Dot (point marker)
 topic_keywords: [dot, point, marker, intersection, graph node, scatter, cluster]
 manim_primitives: [Dot, VGroup, Line, LaggedStart, FadeIn]
 duration_s: 8
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Dot

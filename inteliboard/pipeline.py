@@ -1,25 +1,50 @@
-"""Orchestration: plan → per-section TTS → code-gen → PRE-RENDER CHECKS → render-with-sections → per-section mux + concat.
+"""End-to-end pipeline: prompt → plan → TTS → code-gen+precheck → render → QA → mux.
 
-Two-way audio-video sync (the main fix here):
-  1. Plan produces section narrations.
-  2. We synthesize TTS per section FIRST, measuring actual durations.
-  3. Those durations are fed into the code-gen prompt as HARD targets.
-  4. Code-gen emits Manim code with `self.next_section(name=...)` markers.
-  5. Renderer uses `--save_sections` so each section becomes its own MP4.
-  6. Per-section: pad/trim video to match audio length, then mux.
-  7. Concat all sections into the final muxed video.
+Lean, single-pass orchestration. Earlier versions had four overlapping
+post-render QA loops, three planning-retry loops, a self-critique pass,
+and six repair-prompt branches. Research (`RESEARCH_NOTES_V2.md`) and
+the April-2026 ManimAgent paper showed:
 
-Pre-render checks (static + semantic) still catch most issues cheaply.
-Final post-render layout QA runs as ground-truth verification.
+  • Text-LLM "predict what vision will flag" precheck was redundant with
+    post-render vision QA. Dropped.
+  • Self-critique on plans wasn't validated by any benchmark. Dropped.
+  • Narrative-integrity check overlapped with the per-section semantic
+    check. Dropped.
+  • Vision feedback (attaching the rendered failing frames to the repair
+    prompt) is THE single highest-leverage repair signal. Kept and
+    consolidated through `qa.run_visual_qa`.
+
+Stage layout:
+
+  1. PLAN          — `make_plan` once (no retries; first attempt is good
+                     enough for >95% of prompts per Manimator paper).
+  2. GRAPHICS      — fetch external assets (matplotlib / Wikimedia /
+                     Iconify / Pollinations) when `enable_graphics=True`
+                     AND the planner populated `external_graphics`.
+  3. TTS           — per-section narration synth (audio-first) with
+                     1.5 s silent dwell appended to `insight_beat`
+                     sections.
+  4. CODE-GEN LOOP — for up to `max_retries` attempts:
+       a. `generate_scene` (initial model on attempt 1, repair model after)
+       b. `patch_implicit_latex` (auto-fix MathTex/include_numbers/Title)
+       c. `static_check` (deterministic AST: duration, latex, cleanup,
+          dwell, 3D promise, layout)
+       d. If static fails, repair with the diagnosis. Up to
+          `MAX_PRE_RENDER_ITERS` text-only repair iterations.
+       e. Render via Manim subprocess.
+       f. `run_visual_qa` (unified overlap + sync + semantic with
+          frame-attached repair).
+       g. If QA passes → ship; otherwise repair with frames and re-render.
+  5. MUX           — per-section assembly if narrate, else single-track.
 """
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .graphics import format_assets_for_codegen, produce_assets_for_plan
 from .llm import generate_scene, make_client, resolve_model
-from .overlap_check import DEFAULT_VISION_MODEL, check_video
+from .overlap_check import DEFAULT_VISION_MODEL
 from .planning import (
     DEFAULT_PLANNING_MODEL,
     DEFAULT_REPAIR_MODEL,
@@ -32,31 +57,74 @@ from .planning import (
 )
 from .precheck import (
     DEFAULT_PRECHECK_MODEL,
-    PrecheckReport,
     format_for_repair,
-    semantic_check,
+    patch_implicit_latex,
     static_check,
 )
 from .prompts import build_messages
-from .renderer import render_scene
+from .qa import run_visual_qa
+from .renderer import has_latex, render_scene
 from .section_mux import assemble_video
-from .sync_check import check_sync
 from .tts import (
     DEFAULT_VOICE,
-    align_sentences,
     mux_audio,
     synthesize,
     synthesize_per_section,
     synthesize_with_timestamps,
 )
 
-# How many pre-render fix iterations we allow per render attempt. Each iter
-# is one code-gen call + one cheap semantic-check call (~$0.006, ~5s).
-MAX_PRE_RENDER_ITERS = 2
+
+# ─── Iteration budgets ──────────────────────────────────────────────────
+# Tuned to keep the worst-case cost per render under ~$0.40 with default
+# models. Bumping these is rarely worth it — research shows that >2
+# repair iterations have rapidly diminishing returns.
+
+# How many text-only repair iterations to spend BEFORE the first render
+# (cheap; static-check + repair model only). 1 — under the higher-end
+# default models (Claude Sonnet 4.6) each pre-render repair is ~$0.10,
+# so one extra pass is worth it but two would blow the per-render budget.
+MAX_PRE_RENDER_ITERS = 1
+
+# How many post-render repair cycles to allow per render attempt. Each
+# is one full code-gen + render + QA loop. The outer `max_retries`
+# parameter caps the same thing from the caller's side — we just floor
+# at 2 here regardless. Set conservatively to fit under the $0.50/run
+# ceiling with the Sonnet 4.6 default.
+DEFAULT_MAX_RETRIES = 2
+
+
+# Trigger phrases that REQUIRE the planner to populate external_graphics
+# when `enable_graphics=True`. Kept terse; PLANNING_SKILL §12 has the
+# canonical table. Used only to STRENGTHEN the planner directive — there
+# is no longer a separate retry loop for graphics compliance (rolled
+# into the semantic check pattern 10).
+_GRAPHICS_TRIGGER_PHRASES: list[str] = [
+    "image of", "an image", "photo of", "picture of", "illustration of",
+    "infographic", "diagram of", "anatomy of", "structure of",
+    "labelled diagram", "labeled diagram", "schematic of",
+    "chart of", "graph of", "bar chart", "line chart", "pie chart",
+    "statistics", "distribution of", "histogram",
+    "neuron", "synapse", "transistor", "heart", "brain", "lung",
+    "galaxy", "planet", "solar system", "atom diagram", "dna",
+    "virus", "bacteria", "engine", "molecule diagram",
+    "icon for", "symbol for",
+    "fourier transform of an image", "fourier of a photo",
+]
+
+
+def _detect_graphics_triggers(user_prompt: str) -> list[str]:
+    low = (user_prompt or "").lower()
+    found: list[str] = []
+    seen: set[str] = set()
+    for trig in _GRAPHICS_TRIGGER_PHRASES:
+        if trig in low and trig not in seen:
+            found.append(trig)
+            seen.add(trig)
+    return found
 
 
 class RenderFailedError(RuntimeError):
-    """Raised when every retry has been exhausted without a successful render."""
+    """Raised when every retry is exhausted without a successful render."""
 
     def __init__(self, stderr: str, scene_file: Path):
         super().__init__(
@@ -67,26 +135,64 @@ class RenderFailedError(RuntimeError):
         self.scene_file = scene_file
 
 
-def _run_prechecks(
-    client,
-    code: str,
-    narration: str,
-    plan_obj: dict | None,
-    precheck_model: str,
-    section_audio_durations: list[float] | None = None,
-) -> tuple[PrecheckReport, PrecheckReport]:
-    """Run static + semantic prechecks. Cheap, fast, no render.
+# ─── Helpers ────────────────────────────────────────────────────────────
 
-    `section_audio_durations` (when provided) enables per-section sync
-    verification: each section's code duration is compared against its
-    measured TTS audio length, and `self.next_section()` markers are
-    counted to ensure the renderer can slice the video correctly.
-    """
-    static_report = static_check(code, narration, plan_obj, section_audio_durations)
-    semantic_report = semantic_check(
-        client, code, plan_obj, narration, model=precheck_model
-    )
-    return static_report, semantic_report
+
+def _build_planner_extra(
+    extra_context: str,
+    *,
+    latex_available: bool,
+    enable_graphics: bool,
+    user_prompt: str,
+) -> str:
+    """Prepend environment + graphics directives to the planner's extra_context."""
+    parts: list[str] = []
+    if extra_context:
+        parts.append(extra_context)
+    if not latex_available:
+        parts.append(
+            "ENVIRONMENT: `latex` is NOT INSTALLED. Manim cannot render MathTex / Tex — "
+            "they will crash. Every `primitive_manifest` mobject that would normally be "
+            "MathTex should be Text (Pango Unicode: a² + b², ∫₀¹, sin²θ, π, Σ, →). "
+            "Avoid TransformMatchingTex — use ReplacementTransform on Text objects."
+        )
+    if enable_graphics:
+        triggers = _detect_graphics_triggers(user_prompt)
+        if triggers:
+            parts.append(
+                "EXTERNAL GRAPHICS ARE ENABLED.\n‼️ MANDATORY — the user's prompt "
+                f"contains explicit graphics trigger(s): {', '.join(repr(t) for t in triggers)}. "
+                "You MUST populate `external_graphics` on at least one section "
+                "(see PLANNING_SKILL §12). Drawing a grey square as a stand-in "
+                "for an image / photo / diagram is a rejection-worthy failure."
+            )
+        else:
+            parts.append(
+                "EXTERNAL GRAPHICS ARE ENABLED. You MAY populate `external_graphics` "
+                "on sections where a matplotlib chart, Wikimedia stock image, or "
+                "Iconify SVG icon would explain better than pure Manim primitives. "
+                "Skip the field if the topic is purely mathematical."
+            )
+    return "\n\n".join(parts)
+
+
+def _autopatch_code(code: str, scene: dict, latex_available: bool, *, log_prefix: str = "  ") -> str:
+    """Apply implicit-LaTeX autopatch when latex isn't installed. Returns the patched code."""
+    if latex_available:
+        return code
+    patched, applied = patch_implicit_latex(code)
+    if applied:
+        print(
+            f"{log_prefix}[env] auto-patched {len(applied)} implicit-LaTeX construct(s): "
+            + applied[0]
+            + (f" (+{len(applied) - 1} more)" if len(applied) > 1 else ""),
+            flush=True,
+        )
+        scene["python_code"] = patched
+    return patched
+
+
+# ─── Entry point ────────────────────────────────────────────────────────
 
 
 def run_pipeline(
@@ -97,7 +203,7 @@ def run_pipeline(
     repair_model: str | None = None,
     precheck_model: str | None = None,
     quality: str = "m",
-    max_retries: int = 3,
+    max_retries: int = DEFAULT_MAX_RETRIES,
     output_dir: Path | str = "output",
     narrate: bool = False,
     voice: str = DEFAULT_VOICE,
@@ -109,25 +215,13 @@ def run_pipeline(
     length: Length = "auto",
     style: Style = "auto",
     skip_planning: bool = False,
+    self_critique: bool = False,  # back-compat: ignored (research did not validate)
+    enable_graphics: bool = False,
     extra_context: str = "",
 ) -> Path:
-    """End-to-end pipeline with pre-render checks to minimise expensive re-renders.
+    """End-to-end pipeline. Returns the path to the final MP4 (narrated if `narrate=True`)."""
+    del self_critique  # no longer used; accepted for back-compat
 
-    Stages per render attempt:
-      1. (First attempt only) PLANNING — brainstorm + pick approach.
-      2. CODE-GEN — initial code/narration from cheap model.
-      3. PRE-RENDER CHECK LOOP (cheap, up to MAX_PRE_RENDER_ITERS):
-         - static_check (AST: scene-duration vs narration words)
-         - semantic_check (cheap text-LLM: narration vs visualization)
-         - if either fails, repair and re-codegen, up to the cap.
-      4. RENDER ∥ TTS — slowest stage; only run after prechecks pass.
-      5. POST-RENDER LAYOUT QA (parallel vision calls) — ground truth.
-      6. POST-RENDER SYNC QA (parallel vision calls) — ground truth.
-      7. MUX audio onto video (if narrate).
-
-    A render only runs once pre-checks pass (or budget is exhausted). This
-    is the biggest unforced cost saver — most issues are caught upstream.
-    """
     client = make_client()
     chosen_codegen = resolve_model(model)
     chosen_planning = resolve_model(planning_model) if planning_model else (
@@ -139,92 +233,128 @@ def run_pipeline(
     out_dir = Path(output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    latex_available = has_latex()
+    if not latex_available:
+        print(
+            "[env] latex not found — MathTex/Tex disabled for this run.",
+            flush=True,
+        )
+
+    planner_extra = _build_planner_extra(
+        extra_context,
+        latex_available=latex_available,
+        enable_graphics=enable_graphics,
+        user_prompt=user_prompt,
+    )
+
+    # ─── PLAN ───
     plan_obj: dict | None = None
     plan_summary: str | None = None
-    section_audio: list[dict] = []
-    section_audio_durations: list[float] | None = None
     if not skip_planning:
         print(
-            f"[plan] Brainstorming with {chosen_planning} "
-            f"(difficulty={difficulty}, length={length}, style={style})...",
+            f"[plan] {chosen_planning} (difficulty={difficulty}, length={length}, style={style})...",
             flush=True,
         )
         plan_obj = make_plan(
-            client,
-            chosen_planning,
-            user_prompt,
-            difficulty=difficulty,
-            length=length,
-            style=style,
-            extra_context=extra_context,
+            client, chosen_planning, user_prompt,
+            difficulty=difficulty, length=length, style=style,
+            extra_context=planner_extra,
         )
-        chosen_idx = plan_obj.get("selected_approach_index", 0)
         approaches = plan_obj.get("approaches", [])
+        chosen_idx = plan_obj.get("selected_approach_index", 0)
         chosen_name = (
             approaches[chosen_idx].get("name", f"#{chosen_idx}")
             if 0 <= chosen_idx < len(approaches) else f"#{chosen_idx}"
         )
         target = plan_obj.get("plan", {}).get("estimated_duration_s", 0)
         print(
-            f"[plan] {len(approaches)} approaches, picked "
-            f"{chosen_idx + 1}/{len(approaches)}: {chosen_name!r} "
-            f"({target:.0f}s planner estimate)",
+            f"[plan] picked {chosen_idx + 1}/{len(approaches)}: {chosen_name!r} "
+            f"({target:.0f}s target)",
             flush=True,
         )
 
-        # ---- AUDIO-FIRST SYNC: synthesize per-section narration NOW so we
-        # know exact target durations before code-gen. ----
-        if narrate:
-            sections = plan_obj.get("plan", {}).get("sections", [])
-            section_narrations = [s.get("narration", "") for s in sections]
-            print(
-                f"[tts] Synthesizing {len(section_narrations)} section(s) "
-                f"with {voice} to measure target durations...",
-                flush=True,
+    # ─── GRAPHICS ───
+    graphics_block = ""
+    if enable_graphics and plan_obj is not None:
+        n_requested = sum(
+            len(s.get("external_graphics") or [])
+            for s in plan_obj.get("plan", {}).get("sections", [])
+        )
+        if n_requested > 0:
+            print(f"[graphics] Producing {n_requested} external asset(s)...", flush=True)
+            assets = produce_assets_for_plan(
+                client, plan_obj,
+                out_dir=out_dir / "_assets" / out_dir.name,
+                vet=True, vet_model=chosen_precheck,
             )
-            section_audio = synthesize_per_section(
-                section_narrations,
-                output_dir=out_dir / "audio_sections",
-                base_name=plan_obj.get("plan", {}).get("title", "scene")
-                .replace(" ", "_")
-                .lower() or "scene",
-                voice=voice,
-            )
-            section_audio_durations = [a["duration_s"] for a in section_audio]
-            total_audio = sum(section_audio_durations)
+            graphics_block = format_assets_for_codegen(assets)
+            rejected = n_requested - len(assets)
             print(
-                f"[tts] section durations: "
-                f"{[f'{d:.1f}s' for d in section_audio_durations]} "
-                f"(total {total_audio:.1f}s)",
+                f"[graphics] {len(assets)} accepted"
+                + (f", {rejected} rejected" if rejected else "")
+                + ".",
                 flush=True,
             )
 
+    # ─── TTS (audio-first) ───
+    section_audio: list[dict] = []
+    section_audio_durations: list[float] | None = None
+    if narrate and plan_obj is not None:
+        sections = plan_obj.get("plan", {}).get("sections", [])
+        section_narrations = [s.get("narration", "") for s in sections]
+        insight_flags = [bool(s.get("insight_beat", False)) for s in sections]
+        print(
+            f"[tts] Synthesizing {len(section_narrations)} section(s) with {voice}"
+            + (f" ({sum(insight_flags)} insight-beat dwell)" if sum(insight_flags) else "")
+            + "...",
+            flush=True,
+        )
+        base_name = (
+            plan_obj.get("plan", {}).get("title", "scene")
+            .replace(" ", "_").lower() or "scene"
+        )
+        section_audio = synthesize_per_section(
+            section_narrations,
+            output_dir=out_dir / "audio_sections",
+            base_name=base_name,
+            voice=voice,
+            insight_beat_flags=insight_flags,
+        )
+        section_audio_durations = [a["duration_s"] for a in section_audio]
+        print(
+            f"[tts] section durations: "
+            f"{[f'{d:.1f}s' for d in section_audio_durations]} "
+            f"(total {sum(section_audio_durations):.1f}s)",
+            flush=True,
+        )
+
+    if plan_obj is not None:
         plan_summary = summarize_plan_for_codegen(plan_obj, section_audio_durations)
 
+    # ─── CODE-GEN + RENDER + QA LOOP ───
     messages = build_messages(
         user_prompt,
         plan_summary=plan_summary,
-        difficulty=difficulty,
-        length_band=length,
-        style=style,
+        difficulty=difficulty, length_band=length, style=style,
+        graphics_block=graphics_block,
+        has_latex=latex_available,
     )
-    total_attempts = max_retries + 1
+    total_attempts = max(1, max_retries) + 1
 
     final_mp4: Path | None = None
     last_scene: dict[str, str] | None = None
     plan_path: Path | None = None
     audio_path: Path | None = None
     word_times: list[dict[str, float]] = []
+    qa_passing_indices: set[int] = set()
 
     for attempt in range(1, total_attempts + 1):
-        # First attempt uses the cheap code-gen model. Retries escalate to
-        # the repair model since it's stronger at iterative fixes.
         active_model = chosen_codegen if attempt == 1 else chosen_repair
         print(f"[{attempt}/{total_attempts}] Code-gen with {active_model}...", flush=True)
         scene = generate_scene(client, active_model, messages)
         last_scene = scene
         scene_name = scene["scene_name"]
-        code = scene["python_code"]
+        code = _autopatch_code(scene["python_code"], scene, latex_available)
         narration_text = scene.get("narration", "").strip()
 
         if plan_obj is not None and plan_path is None:
@@ -232,44 +362,39 @@ def run_pipeline(
             save_plan(plan_obj, plan_path)
             print(f"  saved plan → {plan_path}", flush=True)
 
-        # ---- Pre-render check loop (cheap iterations, no render) ----
+        # ── Pre-render static check loop (cheap; no LLM unless we repair) ──
         if strict_precheck:
             for pre_iter in range(MAX_PRE_RENDER_ITERS + 1):
-                print(
-                    f"  [pre-check {pre_iter + 1}/{MAX_PRE_RENDER_ITERS + 1}] "
-                    f"static + semantic via {chosen_precheck}...",
-                    flush=True,
-                )
-                static_report, semantic_report = _run_prechecks(
-                    client, code, narration_text, plan_obj, chosen_precheck,
+                report = static_check(
+                    code, narration_text, plan_obj,
                     section_audio_durations=section_audio_durations,
+                    has_latex=latex_available,
                 )
-                static_ok = static_report.clean
-                semantic_ok = semantic_report.clean
-                if static_ok and semantic_ok:
+                if report.clean:
                     print(
-                        f"  pre-check OK: static={static_report.summary}; "
-                        f"semantic={semantic_report.summary}",
+                        f"  [pre-check {pre_iter + 1}/{MAX_PRE_RENDER_ITERS + 1}] ✓ "
+                        + report.summary,
                         flush=True,
                     )
                     break
-                # Bail when budget runs out — render anyway and let post-render handle it.
                 if pre_iter == MAX_PRE_RENDER_ITERS:
                     print(
-                        f"  pre-check budget exhausted; rendering with known issues "
-                        f"(static={static_report.summary}; semantic={semantic_report.summary})",
+                        f"  [pre-check] budget exhausted; rendering with issues: "
+                        + report.summary,
                         flush=True,
                     )
                     break
-                # Repair via repair model — its strength helps converge faster.
-                feedback = format_for_repair(static_report, semantic_report)
-                print(f"  pre-check issues; escalating to {chosen_repair} for fix:\n  {feedback}", flush=True)
+                feedback = format_for_repair(report)
+                print(
+                    f"  [pre-check {pre_iter + 1}] issues, repairing via "
+                    f"{chosen_repair}:\n  {feedback}",
+                    flush=True,
+                )
                 messages_for_pre = build_messages(
                     user_prompt,
                     plan_summary=plan_summary,
-                    difficulty=difficulty,
-                    length_band=length,
-                    style=style,
+                    difficulty=difficulty, length_band=length, style=style,
+                    graphics_block=graphics_block, has_latex=latex_available,
                     repair_context={
                         "broken_code": code,
                         "broken_narration": narration_text,
@@ -279,54 +404,42 @@ def run_pipeline(
                 scene = generate_scene(client, chosen_repair, messages_for_pre)
                 last_scene = scene
                 scene_name = scene["scene_name"]
-                code = scene["python_code"]
+                code = _autopatch_code(scene["python_code"], scene, latex_available, log_prefix="    ")
                 narration_text = scene.get("narration", "").strip()
 
-        # ---- Render (with --save_sections when narrating) ----
-        # When narrating, audio was already synthesized per-section above
-        # (audio-first), so we just need to render with section boundaries.
-        # When not narrating we still pass save_sections to preserve a
-        # uniform code path; sections are simply concatenated as-is later.
+        # ── Render ──
         save_sections = narrate and bool(section_audio)
         print(
             f"[{attempt}/{total_attempts}] Rendering {scene_name} (quality={quality}, "
             f"save_sections={save_sections})...",
             flush=True,
         )
-        result = render_scene(
-            code, scene_name, out_dir, quality, save_sections=save_sections,
-        )
-        # word_times kept for backward-compat with post-render sync_check.
-        # Not used for muxing anymore — per-section audio is already synthesized.
-        word_times: list[dict[str, float]] = []
-        audio_path: Path | None = None
+        result = render_scene(code, scene_name, out_dir, quality, save_sections=save_sections)
+
+        # Word-boundary timestamps for the post-render sync check.
+        word_times = []
+        audio_path = None
         if narrate and section_audio:
-            # Resynthesize the FULL narration once for word-boundary timestamps,
-            # used by post-render sync QA. Per-section files remain authoritative
-            # for muxing.
             full_audio = out_dir / f"{scene_name}.full_narration.mp3"
             try:
-                _, word_times = synthesize_with_timestamps(
-                    narration_text, full_audio, voice,
-                )
+                _, word_times = synthesize_with_timestamps(narration_text, full_audio, voice)
                 audio_path = full_audio
             except Exception as e:
-                print(f"  full-narration timestamp synth failed ({e}); skipping post-sync QA.", flush=True)
+                print(f"  full-narration timestamp synth failed ({e}); skipping sync QA.", flush=True)
 
         if not result.success:
             if attempt == total_attempts:
                 raise RenderFailedError(result.stderr, result.scene_file)
             print(
                 f"[{attempt}/{total_attempts}] Render failed; "
-                f"escalating to {chosen_repair} for repair...",
+                f"escalating to {chosen_repair}...",
                 flush=True,
             )
             messages = build_messages(
                 user_prompt,
                 plan_summary=plan_summary,
-                difficulty=difficulty,
-                length_band=length,
-                style=style,
+                difficulty=difficulty, length_band=length, style=style,
+                graphics_block=graphics_block, has_latex=latex_available,
                 repair_context={
                     "broken_code": code,
                     "broken_narration": narration_text,
@@ -335,131 +448,100 @@ def run_pipeline(
             )
             continue
 
-        # ---- Post-render layout QA (final ground truth) ----
-        if strict_layout:
-            print(f"[{attempt}/{total_attempts}] Layout QA via {vision_model}...", flush=True)
-            try:
-                layout_report = check_video(client, result.mp4_path, model=vision_model)
-            except Exception as e:
-                print(f"  layout QA errored ({e}); accepting render.", flush=True)
-                final_mp4 = result.mp4_path
-                break
+        # ── Unified post-render visual QA ──
+        print(
+            f"[{attempt}/{total_attempts}] Visual QA via {vision_model} "
+            "(overlap + sync + semantic, in parallel)...",
+            flush=True,
+        )
+        qa = run_visual_qa(
+            client, result.mp4_path,
+            plan_obj=plan_obj,
+            narration=narration_text,
+            word_times=word_times,
+            section_mp4s=result.section_mp4_paths,
+            model=vision_model,
+            skip_section_indices=qa_passing_indices,
+            enable_overlap=strict_layout,
+            enable_sync=narrate and strict_sync and bool(word_times),
+            enable_semantic=strict_sync and plan_obj is not None,
+        )
+        qa_passing_indices |= qa.passing_section_indices
+        print(f"  [qa] {qa.summary}", flush=True)
 
-            if not layout_report.clean:
-                if attempt == total_attempts:
-                    print(
-                        f"  layout still has issues after {total_attempts} attempts: "
-                        f"{layout_report.summary}\n  accepting render anyway.",
-                        flush=True,
-                    )
-                    final_mp4 = result.mp4_path
-                    break
-                print(f"  overlap: {layout_report.summary}", flush=True)
-                messages = build_messages(
-                    user_prompt,
-                    plan_summary=plan_summary,
-                    difficulty=difficulty,
-                    length_band=length,
-                    style=style,
-                    repair_context={
-                        "broken_code": code,
-                        "broken_narration": narration_text,
-                        "layout_summary": layout_report.summary,
-                    },
-                )
-                continue
-            print(f"  layout OK: {layout_report.summary}", flush=True)
+        if qa.clean:
+            final_mp4 = result.mp4_path
+            break
 
-        # ---- Post-render sync QA ----
-        if narrate and strict_sync and word_times and narration_text:
-            sentences = align_sentences(narration_text, word_times)
+        if attempt == total_attempts:
             print(
-                f"[{attempt}/{total_attempts}] Sync QA over {len(sentences)} sentences...",
+                f"  [qa] still failing after {total_attempts} attempts — "
+                "accepting render anyway.",
                 flush=True,
             )
-            try:
-                sync_report = check_sync(
-                    client, result.mp4_path, sentences, model=vision_model,
-                )
-            except Exception as e:
-                print(f"  sync QA errored ({e}); accepting render.", flush=True)
-                final_mp4 = result.mp4_path
-                break
+            final_mp4 = result.mp4_path
+            break
 
-            if not sync_report.clean:
-                if attempt == total_attempts:
-                    print(
-                        f"  sync still off after {total_attempts} attempts: "
-                        f"{sync_report.summary}\n  accepting render anyway.",
-                        flush=True,
-                    )
-                    final_mp4 = result.mp4_path
-                    break
-                print(f"  sync issues: {sync_report.summary}", flush=True)
-                messages = build_messages(
-                    user_prompt,
-                    plan_summary=plan_summary,
-                    difficulty=difficulty,
-                    length_band=length,
-                    style=style,
-                    repair_context={
-                        "broken_code": code,
-                        "broken_narration": narration_text,
-                        "sync_summary": sync_report.summary,
-                    },
-                )
-                continue
-            print(f"  sync OK: {sync_report.summary}", flush=True)
-
-        final_mp4 = result.mp4_path
-        break
+        # Repair with frames attached. This is the highest-leverage signal
+        # (per ManimAgent — visual reward 0.8× weighting vs 0.2× text).
+        # `failing_section_indices` tells the LLM which §-section blocks
+        # to rewrite; every other section MUST stay verbatim. Big cost
+        # win: smaller diff, cached prefix stays valid, less drift on
+        # passing sections.
+        failing_sections_label = ""
+        if qa.failing_section_indices:
+            failing_sections_label = ", ".join(
+                f"§{i + 1}" for i in sorted(qa.failing_section_indices)
+            )
+        messages = build_messages(
+            user_prompt,
+            plan_summary=plan_summary,
+            difficulty=difficulty, length_band=length, style=style,
+            graphics_block=graphics_block, has_latex=latex_available,
+            repair_context={
+                "broken_code": code,
+                "broken_narration": narration_text,
+                "qa_issues": qa.repair_text,
+                "failing_sections_label": failing_sections_label,
+            },
+            repair_frames=qa.repair_frames,
+        )
+        # continue with next attempt
 
     assert final_mp4 is not None
     assert last_scene is not None
 
+    # ─── MUX ───
     if narrate:
         narration_text = last_scene.get("narration", "").strip()
         if not narration_text:
-            print("Narration requested but LLM returned empty narration; skipping audio.", flush=True)
+            print("Narration requested but empty; skipping audio.", flush=True)
             return final_mp4
 
-        # ---- Per-section assembly path (audio-first, two-way sync) ----
         section_videos = result.section_mp4_paths or []
         if section_audio and section_videos and len(section_videos) == len(section_audio):
             print(
-                f"Per-section assembly: {len(section_videos)} video sections "
-                f"× {len(section_audio)} audio sections...",
+                f"Per-section assembly: {len(section_videos)} video × "
+                f"{len(section_audio)} audio sections...",
                 flush=True,
             )
             narrated_path = final_mp4.with_name(f"{final_mp4.stem}_narrated.mp4")
             try:
                 assemble_video(
-                    section_videos,
-                    section_audio,
+                    section_videos, section_audio,
                     out_path=narrated_path,
                     work_dir=out_dir / f"{final_mp4.stem}_section_work",
                 )
-                print(f"Done (section-synced): {narrated_path}", flush=True)
+                print(f"Done: {narrated_path}", flush=True)
                 return narrated_path
             except Exception as e:
-                print(
-                    f"Per-section assembly failed ({e}); falling back to global mux.",
-                    flush=True,
-                )
+                print(f"Per-section mux failed ({e}); falling back to global.", flush=True)
 
-        # ---- Fallback: single-track mux (older behavior) ----
-        if section_audio and len(section_videos) != len(section_audio):
-            print(
-                f"⚠ section count mismatch (videos={len(section_videos)}, "
-                f"audio={len(section_audio)}). Did the LLM emit `self.next_section()` "
-                f"between every section? Falling back to global mux.",
-                flush=True,
-            )
+        # Single-track fallback.
         if audio_path is None or not audio_path.exists():
             audio_path = final_mp4.with_suffix(".narration.mp3")
             print(f"Synthesizing narration ({voice})...", flush=True)
             synthesize(narration_text, audio_path, voice=voice)
-        print("Muxing audio onto video (global)...", flush=True)
         narrated_path = final_mp4.with_name(f"{final_mp4.stem}_narrated.mp4")
         mux_audio(final_mp4, audio_path, narrated_path)
         print(f"Done: {narrated_path}", flush=True)

@@ -5,6 +5,8 @@ name: Triangle
 topic_keywords: [triangle, equilateral, right triangle, pythagoras, polygon, arrow head]
 manim_primitives: [Triangle, Polygon, RightAngle, DrawBorderThenFill]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Triangle

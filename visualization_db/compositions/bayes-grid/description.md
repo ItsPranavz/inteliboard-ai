@@ -5,6 +5,8 @@ name: Bayes rule via 2×2 probability grid
 topic_keywords: [bayes, conditional probability, joint probability, area model, eddy bayes, posterior]
 manim_primitives: [Rectangle, VGroup, SurroundingRectangle, MathTex, LaggedStart, Indicate, tex_to_color_map]
 duration_s: 11
+narrative_pattern: concrete-to-abstract
+pedagogical_role: example
 ---
 
 # Bayes Rule (2×2 Area Grid)

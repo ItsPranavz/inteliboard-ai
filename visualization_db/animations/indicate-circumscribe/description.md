@@ -5,6 +5,8 @@ name: Indicate, Circumscribe, Flash
 topic_keywords: [indicate, circumscribe, flash, emphasis, highlight, attention, focus]
 manim_primitives: [Indicate, Circumscribe, Flash]
 duration_s: 6
+narrative_pattern: indicate-sequence
+pedagogical_role: primitive
 ---
 
 # Emphasis animations: Indicate, Circumscribe, Flash

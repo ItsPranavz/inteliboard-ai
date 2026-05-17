@@ -5,6 +5,8 @@ name: MarkupText with inline color/bold
 topic_keywords: [markuptext, markup, inline color, span, bold, emphasis]
 manim_primitives: [MarkupText, Write, FadeIn]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # MarkupText with inline color / bold

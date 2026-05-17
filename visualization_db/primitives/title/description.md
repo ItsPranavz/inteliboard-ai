@@ -5,6 +5,8 @@ name: Title with auto-underline
 topic_keywords: [title, header, top-of-screen, underline]
 manim_primitives: [Title, Write]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Title with auto-underline

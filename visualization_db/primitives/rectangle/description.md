@@ -5,6 +5,8 @@ name: Rectangle
 topic_keywords: [rectangle, frame, banner, bar, aspect ratio, width height, area]
 manim_primitives: [Rectangle, Brace, MathTex, DrawBorderThenFill]
 duration_s: 8
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Rectangle

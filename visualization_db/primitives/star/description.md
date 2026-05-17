@@ -5,6 +5,8 @@ name: Star (n-pointed)
 topic_keywords: [star, accent, rating, focal marker, badge, special highlight]
 manim_primitives: [Star, SpinInFromNothing, Indicate]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Star
