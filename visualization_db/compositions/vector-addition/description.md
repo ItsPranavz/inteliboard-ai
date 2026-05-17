@@ -5,6 +5,8 @@ name: Tip-to-tail vector addition
 topic_keywords: [vector addition, tip to tail, parallelogram, resultant, sum of vectors, linear algebra]
 manim_primitives: [NumberPlane, Arrow, GrowArrow, Transform, DashedLine, Indicate]
 duration_s: 11
+narrative_pattern: before-after-split
+pedagogical_role: example
 ---
 
 # Tip-to-Tail Vector Addition

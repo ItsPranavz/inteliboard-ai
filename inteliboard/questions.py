@@ -25,8 +25,7 @@ _QUESTIONS_SCHEMA: dict[str, Any] = {
         "properties": {
             "questions": {
                 "type": "array",
-                "minItems": 4,
-                "maxItems": 5,
+                "description": "Exactly 4-5 clarifying questions.",
                 "items": {
                     "type": "object",
                     "additionalProperties": False,
@@ -38,8 +37,6 @@ _QUESTIONS_SCHEMA: dict[str, Any] = {
                         },
                         "options": {
                             "type": "array",
-                            "minItems": 2,
-                            "maxItems": 3,
                             "items": {"type": "string"},
                             "description": "2-3 distinct, concrete answer options. The user can also free-text.",
                         },

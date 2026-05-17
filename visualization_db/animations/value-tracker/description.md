@@ -5,6 +5,8 @@ name: ValueTracker + always_redraw
 topic_keywords: [value tracker, always redraw, dynamic label, live update, animate parameter]
 manim_primitives: [ValueTracker, always_redraw, DecimalNumber]
 duration_s: 7
+narrative_pattern: parameter-sweep
+pedagogical_role: primitive
 ---
 
 # ValueTracker + always_redraw

@@ -20,6 +20,8 @@ from typing import Any
 
 from openai import OpenAI
 
+from ._call import build_extra_body
+from ._image_util import encode_for_vision
 from .overlap_check import DEFAULT_CONCURRENCY, DEFAULT_VISION_MODEL  # share defaults
 
 _SYNC_SCHEMA = {
@@ -28,18 +30,53 @@ _SYNC_SCHEMA = {
     "schema": {
         "type": "object",
         "additionalProperties": False,
-        "required": ["matches", "what_is_on_screen", "issue", "confidence"],
+        "required": [
+            "matches", "what_is_on_screen", "expected_referent",
+            "issue", "fix_hint", "confidence",
+        ],
         "properties": {
             "matches": {"type": "boolean"},
             "what_is_on_screen": {
                 "type": "string",
-                "description": "Short description of what is actually visible in this frame.",
+                "description": (
+                    "ONE concrete sentence naming what is actually visible. "
+                    "Be specific about shapes, equations, axes — this is the "
+                    "diagnostic the coder reads. E.g. 'A right triangle with "
+                    "vertices labelled a, b, c and a hypotenuse drawn at 45°'."
+                ),
+            },
+            "expected_referent": {
+                "type": "string",
+                "description": (
+                    "What the narration says SHOULD be visible. Quote the "
+                    "specific noun phrase or formula from the sentence. "
+                    "Empty when matches=true."
+                ),
             },
             "issue": {
                 "type": "string",
-                "description": "If matches=false: brief diagnosis of the mismatch. Otherwise empty.",
+                "description": (
+                    "When matches=false: name the mismatch in plain terms. "
+                    "E.g. 'narration mentions the unit circle but the frame "
+                    "shows only a coordinate plane with no circle drawn'. "
+                    "Empty when matches=true."
+                ),
             },
-            "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "fix_hint": {
+                "type": "string",
+                "description": (
+                    "ONE actionable Manim instruction: either bring the "
+                    "missing element on screen at this moment, or rewrite "
+                    "the narration to describe what IS visible. E.g. 'Add "
+                    "Circle(radius=1).set_color(WHITE) and play Create(circle) "
+                    "before this sentence, or rewrite the sentence to mention "
+                    "the axes instead of the unit circle.' Empty when matches=true."
+                ),
+            },
+            "confidence": {
+                "type": "number",
+                "description": "0.0-1.0. ≥0.85 = certain; 0.6-0.85 = leaning; <0.6 = unsure.",
+            },
         },
     },
 }
@@ -48,34 +85,39 @@ _SYNC_SCHEMA = {
 _QA_PROMPT_TEMPLATE = """\
 You are checking AUDIO-VISUAL SYNC for a Manim explainer video.
 
-At this exact moment in the video, the narrator is saying:
+The narrator is currently saying:
 "{sentence}"
 
-Look at the frame attached. The frame is what the viewer is seeing while
-those words are being spoken.
+The attached frame is what the viewer sees during these words.
 
-Decide: is the topic / object / formula / diagram that the narrator is
-referring to currently VISIBLE on screen?
+Question: is the SPECIFIC referent of the sentence currently visible?
 
-Rules (strict — do NOT flag false positives):
-• "Visible" means the referent is plainly drawn, written, or animated on
-  the frame. Either the actual mobject (curve, equation, label) or a closely
-  related diagram counts.
-• If the narrator says generic transitional language ("now let's see…",
-  "as you can see…", "this means…") and the referent of "this" is what's
-  on screen, that counts as a match.
-• Empty/transitional frames (blank dark canvas, just a title card) → matches=false
-  ONLY if the narration refers to specific content that should be visible.
-  An intro sentence over a title card matches=true.
-• Captions on screen that quote or summarise the narration count as visible.
+Be precise — surface-level "looks like Manim" is not enough.
+• If the sentence names a specific shape/formula/diagram (e.g. "the unit
+  circle", "a² + b² = c²", "the bell curve", "Pascal's triangle"), that
+  EXACT thing must be drawn. A related but different shape is a mismatch.
+• Generic transitions ("now let's see…", "this means…", "consider this")
+  match anything reasonable.
+• A title card over an intro sentence is a match.
+• A blank/transitional frame during a content sentence is NOT a match.
+• A caption that quotes the sentence text counts as visible.
 
-Return JSON: {{"matches": bool, "what_is_on_screen": str, "issue": str, "confidence": float}}
-• confidence ≥ 0.85 = clearly certain
-• confidence 0.7-0.85 = leaning one way
-• confidence < 0.7 = unsure (will be skipped)
+Calibration:
+• confidence ≥ 0.85 — clearly certain.
+• 0.6-0.85 — leaning, mention what you'd need to be sure.
+• < 0.6 — unsure; return matches=true to avoid false-positive repairs.
 
-Issue must be empty when matches=true.
+When matches=false, both `expected_referent` and `issue` and `fix_hint`
+MUST be populated with one short sentence each.
+
+Return JSON only.
 """
+
+
+# Sync confidence threshold — was 0.85, too strict; 0.7 catches the
+# narration/visual mismatches that the user actually sees in the rendered
+# video without firing on borderline transitions.
+SYNC_CONFIDENCE_THRESHOLD = 0.7
 
 
 @dataclass
@@ -87,6 +129,8 @@ class SentenceVerdict:
     what_is_on_screen: str
     issue: str
     confidence: float
+    expected_referent: str = ""
+    fix_hint: str = ""
 
 
 @dataclass
@@ -98,7 +142,7 @@ class SyncReport:
     def major_problems(self) -> list[SentenceVerdict]:
         return [
             v for v in self.verdicts
-            if not v.matches and v.confidence >= 0.85
+            if not v.matches and v.confidence >= SYNC_CONFIDENCE_THRESHOLD
         ]
 
 
@@ -137,20 +181,18 @@ def _check_one(
     frame_path: Path,
     timeout: float = 30.0,
 ) -> tuple[bool, str, str, float]:
-    image_b64 = base64.standard_b64encode(frame_path.read_bytes()).decode("utf-8")
+    image_url = encode_for_vision(frame_path)
     prompt = _QA_PROMPT_TEMPLATE.format(sentence=sentence.replace('"', "'"))
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
             "content": [
                 {"type": "text", "text": prompt},
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{image_b64}"},
-                },
+                {"type": "image_url", "image_url": {"url": image_url}},
             ],
         }
     ]
+    extra_body = build_extra_body(model)
     try:
         resp = client.chat.completions.create(
             model=model,
@@ -158,7 +200,8 @@ def _check_one(
             response_format={"type": "json_schema", "json_schema": _SYNC_SCHEMA},
             temperature=0.0,
             timeout=timeout,
-            max_tokens=300,
+            max_tokens=600,
+            extra_body=extra_body,
         )
     except Exception:
         resp = client.chat.completions.create(
@@ -167,7 +210,8 @@ def _check_one(
             response_format={"type": "json_object"},
             temperature=0.0,
             timeout=timeout,
-            max_tokens=300,
+            max_tokens=600,
+            extra_body=extra_body,
         )
 
     text = (resp.choices[0].message.content or "").strip()
@@ -175,12 +219,14 @@ def _check_one(
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        return True, "", f"unparseable: {text[:120]}", 0.0
+        return True, "", f"unparseable: {text[:120]}", 0.0, "", ""
     return (
         bool(data.get("matches", True)),
         str(data.get("what_is_on_screen", "")),
         str(data.get("issue", "")),
         float(data.get("confidence", 0.0)),
+        str(data.get("expected_referent", "")),
+        str(data.get("fix_hint", "")),
     )
 
 
@@ -205,7 +251,9 @@ def _process_one_sentence(
             issue="narration runs past the end of the rendered video",
             confidence=1.0,
         )
-    matches, what_seen, issue, conf = _check_one(client, model, s["sentence"], frame_path)
+    matches, what_seen, issue, conf, expected, fix_hint = _check_one(
+        client, model, s["sentence"], frame_path,
+    )
     return SentenceVerdict(
         sentence=s["sentence"],
         midpoint_s=midpoint,
@@ -214,6 +262,8 @@ def _process_one_sentence(
         what_is_on_screen=what_seen,
         issue=issue,
         confidence=conf,
+        expected_referent=expected,
+        fix_hint=fix_hint,
     )
 
 
@@ -224,7 +274,7 @@ def check_sync(
     *,
     model: str = DEFAULT_VISION_MODEL,
     work_dir: Path | None = None,
-    max_sentences: int = 25,
+    max_sentences: int = 18,
     concurrency: int = DEFAULT_CONCURRENCY,
 ) -> SyncReport:
     """Verify that each narration sentence's referent is visible at its midpoint.
@@ -259,7 +309,7 @@ def check_sync(
             idx = futures[fut]
             verdicts[idx] = fut.result()
 
-    majors = [v for v in verdicts if not v.matches and v.confidence >= 0.85]
+    majors = [v for v in verdicts if not v.matches and v.confidence >= SYNC_CONFIDENCE_THRESHOLD]
     if not majors:
         return SyncReport(
             clean=True,
@@ -267,11 +317,17 @@ def check_sync(
             summary=f"{len(verdicts)} sentences checked, all in sync",
         )
 
-    descriptions = "; ".join(
-        f"@{v.midpoint_s:.1f}s narrator says {v.sentence!r} but screen shows "
-        f"{v.what_is_on_screen!r} — {v.issue}"
-        for v in majors[:5]
-    )
+    parts: list[str] = []
+    for v in majors[:5]:
+        bit = (
+            f"@{v.midpoint_s:.1f}s narrator says {v.sentence!r}; "
+            f"expected {v.expected_referent!r}; screen shows "
+            f"{v.what_is_on_screen!r}"
+        )
+        if v.fix_hint:
+            bit += f" — fix: {v.fix_hint}"
+        parts.append(bit)
+    descriptions = "; ".join(parts)
     return SyncReport(
         clean=False,
         verdicts=verdicts,
@@ -279,3 +335,4 @@ def check_sync(
             f"{len(majors)} of {len(verdicts)} sentences are out of sync. {descriptions}"
         ),
     )
+

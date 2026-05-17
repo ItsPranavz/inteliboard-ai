@@ -5,6 +5,8 @@ name: Taylor series approximating sin(x)
 topic_keywords: [taylor series, polynomial approximation, sin x, calculus, convergence, maclaurin]
 manim_primitives: [Axes, axes.plot, MathTex, Transform, Create, Indicate]
 duration_s: 11
+narrative_pattern: layer-by-layer
+pedagogical_role: derivation
 ---
 
 # Taylor Series Approximating sin(x)

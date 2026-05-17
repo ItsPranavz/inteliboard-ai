@@ -5,6 +5,8 @@ name: Eigenvectors stay on their line
 topic_keywords: [eigenvector, eigenvalue, invariant direction, linear algebra, matrix transformation, span]
 manim_primitives: [NumberPlane, Arrow, DashedLine, apply_matrix, Indicate]
 duration_s: 11
+narrative_pattern: parameter-sweep
+pedagogical_role: derivation
 ---
 
 # Eigenvector Demo

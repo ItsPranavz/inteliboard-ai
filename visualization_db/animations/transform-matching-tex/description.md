@@ -5,6 +5,8 @@ name: TransformMatchingTex equation step
 topic_keywords: [transform matching tex, equation derivation, step through, algebra, simplify]
 manim_primitives: [MathTex, TransformMatchingTex]
 duration_s: 7
+narrative_pattern: morph-equivalence
+pedagogical_role: primitive
 ---
 
 # TransformMatchingTex — equation step-through

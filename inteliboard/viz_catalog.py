@@ -40,6 +40,63 @@ class CatalogEntry:
     render_path: str | None = None  # relative to repo root (None if not yet rendered)
     snippet: str = ""             # the prompt-injection snippet (extracted from description.md)
     when_to_use: str = ""         # one-liner pulled from description body
+    narrative_pattern: str = "foundational"  # see PATTERN_VOCAB below
+    pedagogical_role: str = "primitive"      # see ROLE_VOCAB below
+    aha_paragraph: str = ""       # the "Why this is an aha moment" block (compositions only)
+
+
+# Vocabulary used in description.md frontmatter `narrative_pattern` field.
+# Surface this to the LLM so it can pattern-match across topics.
+PATTERN_VOCAB = [
+    "morph-equivalence",
+    "before-after-split",
+    "concrete-to-abstract",
+    "parameter-sweep",
+    "lagged-decomposition",
+    "zoom-reveal",
+    "term-to-region-correspondence",
+    "cancel-vanish",
+    "indicate-sequence",
+    "layer-by-layer",
+    "foundational",  # primitives don't model a narrative move on their own
+]
+
+ROLE_VOCAB = ["intro", "derivation", "example", "proof", "comparison", "conclusion", "primitive"]
+
+# Hand-curated synonym map for retrieval. Topic word -> alternates.
+# Used in _score_entry: a synonym hit scores +2 (same as a narrative-pattern
+# hit but less than a literal substring match). Deliberately conservative —
+# only obvious aliases, no LLM-driven expansion.
+SYNONYMS: dict[str, list[str]] = {
+    "derivative":     ["slope", "rate", "tangent", "instantaneous", "rate of change"],
+    "integral":       ["area", "accumulation", "antiderivative", "definite integral"],
+    "limit":          ["approach", "tends to", "convergence", "infinitesimal"],
+    "matrix":         ["linear transformation", "rotation", "scaling", "shear"],
+    "vector":         ["arrow", "displacement", "direction"],
+    "eigenvector":    ["fixed direction", "invariant axis", "eigenvalue"],
+    "probability":    ["chance", "likelihood", "odds", "bayes"],
+    "series":         ["taylor", "approximation", "polynomial", "expansion"],
+    "function":       ["plot", "graph", "curve"],
+    "trigonometry":   ["sine", "cosine", "tangent", "unit circle", "sin", "cos"],
+    "pythagorean":    ["right triangle", "a squared b squared", "hypotenuse"],
+    "distributive":   ["expand", "factor", "multiply out"],
+    "fraction":       ["ratio", "rational", "division"],
+    "logarithm":      ["log", "exponential inverse"],
+    "exponential":    ["growth", "compound", "e to the"],
+    "sequence":       ["recursion", "iteration", "step"],
+    "geometry":       ["shape", "polygon", "angle", "construction"],
+    "complex":        ["imaginary", "real part", "argand", "argand plane"],
+    "graph":          ["network", "node", "edge", "tree"],
+    "sort":           ["sorting", "ordering", "bubble sort", "comparison"],
+    "fourier":        ["harmonic", "wave", "frequency", "sinusoid"],
+    "gradient":       ["descent", "optimization", "minimum", "convex"],
+    "calculus":       ["derivative", "integral", "differentiation", "integration"],
+    "linear algebra": ["vector", "matrix", "basis", "span", "eigenvector"],
+    "statistics":     ["distribution", "probability", "mean", "variance"],
+    "binomial":       ["pascal", "combinations", "choose"],
+    "induction":      ["recursion", "base case", "inductive step"],
+    "geometry proof": ["euclid", "construction", "axiom"],
+}
 
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.DOTALL)
@@ -49,6 +106,11 @@ _SNIPPET_RE = re.compile(
     re.DOTALL,
 )
 _WHEN_RE = re.compile(r"\*\*When to use[^*]*\*\*:\s*(.+?)(?=\n\n|\n\*\*|\Z)", re.DOTALL)
+# "Why this is an aha moment" paragraph (compositions only — used by code-gen).
+_AHA_RE = re.compile(
+    r"\*\*Why this is an aha moment\*\*\s*\n+(.+?)(?=\n\n|\n\*\*|\n---|\Z)",
+    re.DOTALL,
+)
 
 
 def _parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -103,6 +165,13 @@ def _extract_when_to_use(body: str) -> str:
     return m.group(1).strip().replace("\n", " ")
 
 
+def _extract_aha_paragraph(body: str) -> str:
+    m = _AHA_RE.search(body)
+    if not m:
+        return ""
+    return m.group(1).strip().replace("\n", " ")
+
+
 def _scan_dir(category_dir: Path, repo_root: Path) -> list[CatalogEntry]:
     if not category_dir.is_dir():
         return []
@@ -117,6 +186,7 @@ def _scan_dir(category_dir: Path, repo_root: Path) -> list[CatalogEntry]:
         meta, body = _parse_frontmatter(desc.read_text())
         snippet = _extract_snippet(body)
         when = _extract_when_to_use(body)
+        aha = _extract_aha_paragraph(body)
         render_mp4 = entry_dir / "render.mp4"
         ce = CatalogEntry(
             id=str(meta.get("id", entry_dir.name)),
@@ -129,6 +199,9 @@ def _scan_dir(category_dir: Path, repo_root: Path) -> list[CatalogEntry]:
             render_path=str(render_mp4.relative_to(repo_root)) if render_mp4.is_file() else None,
             snippet=snippet,
             when_to_use=when,
+            narrative_pattern=str(meta.get("narrative_pattern", "foundational")),
+            pedagogical_role=str(meta.get("pedagogical_role", "primitive")),
+            aha_paragraph=aha,
         )
         entries.append(ce)
     return entries
@@ -203,45 +276,119 @@ def write_catalog_readme(db_root: Path | None = None, out_path: Path | None = No
 
 
 def _score_entry(e: CatalogEntry, user_prompt: str) -> int:
-    """Topic-keyword overlap score between an entry and the user's concept."""
+    """Topic-keyword + synonym + narrative-pattern overlap score.
+
+    Backwards-compatible signature: still returns an int. The breakdown
+    (keyword/synonym/pattern) is available via `_score_entry_breakdown`.
+    """
+    return _score_entry_breakdown(e, user_prompt)["total"]
+
+
+def _score_entry_breakdown(e: CatalogEntry, user_prompt: str) -> dict[str, int]:
+    """Three-tier scoring with deterministic synonym + narrative-pattern bonuses.
+
+    Returns a dict: {keyword, synonym, pattern, total}. Used by the catalog
+    block formatters to surface the breakdown to the LLM so it can see
+    *why* an entry was ranked where it was — and so the §9 rubric
+    `catalog_match` criterion has a concrete signal to read.
+    """
     prompt_lower = user_prompt.lower()
     prompt_tokens = set(re.findall(r"[a-z0-9']+", prompt_lower))
-    s = 0
+
+    # ---- Tier 1: keyword overlap (existing behavior) ----
+    keyword_score = 0
     for kw in e.topic_keywords:
         if kw.lower() in prompt_lower:
-            s += 3
+            keyword_score += 3
         else:
             kw_tokens = set(re.findall(r"[a-z0-9']+", kw.lower()))
             if kw_tokens & prompt_tokens:
-                s += 1
-    return s
+                keyword_score += 1
+
+    # ---- Tier 2: synonym expansion ----
+    # If a keyword maps to a synonym group and any synonym appears in the
+    # prompt, give +2. Also check the reverse direction: if the prompt
+    # contains a synonym whose canonical term appears in the entry's keywords.
+    synonym_score = 0
+    seen_pairs: set[tuple[str, str]] = set()
+    for canonical, synonyms in SYNONYMS.items():
+        canon_in_kws = any(canonical in kw.lower() for kw in e.topic_keywords)
+        canon_in_prompt = canonical in prompt_lower
+        for syn in synonyms:
+            syn_in_prompt = syn in prompt_lower
+            syn_in_kws = any(syn in kw.lower() for kw in e.topic_keywords)
+            # Either: prompt has synonym + entry has canonical, or vice versa.
+            if (canon_in_kws and syn_in_prompt) or (canon_in_prompt and syn_in_kws):
+                pair = (canonical, syn)
+                if pair not in seen_pairs:
+                    synonym_score += 2
+                    seen_pairs.add(pair)
+
+    # ---- Tier 3: narrative-pattern + pedagogical-role hits ----
+    # If the prompt mentions the pattern or role name explicitly, that's a
+    # strong signal the planner intended this kind of move. +2 per hit.
+    pattern_score = 0
+    if e.narrative_pattern != "foundational":
+        if e.narrative_pattern.replace("-", " ") in prompt_lower:
+            pattern_score += 2
+        # Also accept individual pattern words: "morph" matches morph-equivalence.
+        for token in e.narrative_pattern.split("-"):
+            if len(token) >= 4 and token in prompt_lower:
+                pattern_score += 1
+                break
+    if e.pedagogical_role != "primitive" and e.pedagogical_role in prompt_lower:
+        pattern_score += 1
+
+    return {
+        "keyword": keyword_score,
+        "synonym": synonym_score,
+        "pattern": pattern_score,
+        "total": keyword_score + synonym_score + pattern_score,
+    }
 
 
 def compositions_index_for_planning(user_prompt: str, *, top_k: int = 6) -> str:
     """Slim catalog block for the PLANNING prompt.
 
-    Lists only top-K compositions ranked by topic-keyword overlap with
-    `user_prompt`. Each entry shows id, name, keywords, when_to_use —
-    NO code snippets (planning doesn't need them; the code-gen phase
-    will see the full snippets when it picks an approach to implement).
+    Lists only top-K compositions ranked by 3-tier score (keyword + synonym
+    + narrative-pattern) with `user_prompt`. Each entry shows id, name,
+    narrative_pattern, pedagogical_role, when_to_use, and the explicit
+    match-score breakdown — NO code snippets (planning doesn't need them;
+    the code-gen phase will see the full snippets when it picks an approach).
+
+    The match-score breakdown is the signal the §9 rubric `catalog_match`
+    criterion reads. If any composition shows `match-score: N` with N ≥ 6,
+    the planner is mandated (per PLANNING_SKILL §6a) to map onto it.
     """
     entries = scan_catalog()
-    compositions = sorted(
-        (e for e in entries if e.category == "composition"),
-        key=lambda e: -_score_entry(e, user_prompt),
-    )[:top_k]
-    if not compositions:
+    scored = [
+        (e, _score_entry_breakdown(e, user_prompt))
+        for e in entries if e.category == "composition"
+    ]
+    # Sort by total descending; secondary by id for stability.
+    scored.sort(key=lambda pair: (-pair[1]["total"], pair[0].id))
+    scored = scored[:top_k]
+    if not scored:
         return ""
 
     lines = [
         "PRE-VALIDATED COMPOSITION TEMPLATES — ranked by overlap with the concept.",
-        "If one matches your topic, prefer it as the selected approach (its scene",
-        "structure, primitives, and pacing are already known to render cleanly).",
+        "Each entry shows its match-score breakdown (keyword + synonym + pattern).",
+        "If any entry scores ≥ 6, the §6a MANDATE applies — your selected_approach",
+        "MUST map to it unless `selection_rationale` begins 'overriding catalog because…'.",
         "",
     ]
-    for e in compositions:
+    for e, sb in scored:
         kws = ", ".join(e.topic_keywords[:5])
-        lines.append(f"• {e.id}: {e.name}")
+        score_line = (
+            f"(match-score: {sb['total']} "
+            f"[keyword={sb['keyword']}, synonym={sb['synonym']}, pattern={sb['pattern']}])"
+        )
+        lines.append(f"• {e.id}: {e.name} {score_line}")
+        lines.append(
+            f"    narrative_pattern: {e.narrative_pattern}; "
+            f"pedagogical_role: {e.pedagogical_role}"
+        )
         if e.when_to_use:
             lines.append(f"    when: {e.when_to_use}")
         if kws:
@@ -258,18 +405,26 @@ def index_for_prompt(
 ) -> str:
     """Render a compact catalog block for injection into the code-gen prompt.
 
-    Includes ALL primitive + animation entries (just name + keywords + a
-    one-line "use for"), and the top-K compositions ranked by keyword
-    overlap with `user_prompt`. Composition entries also include their
-    snippet, since those are the high-leverage pattern templates.
+    Includes ALL primitive + animation entries (name + keywords + narrative
+    pattern tag), and the top-K compositions ranked by 3-tier score with
+    `user_prompt`. Composition entries include their snippet AND their
+    `**Why this is an aha moment**` paragraph — the latter is what tells the
+    coder which beat in the snippet *is* the source of the aha so they
+    preserve it when adapting.
+
+    Lower-ranked compositions get a one-line "skipped because…" annotation
+    explaining why they weren't the top match.
     """
     entries = scan_catalog()
     primitives = [e for e in entries if e.category == "primitive"][:max_primitives]
     animations = [e for e in entries if e.category == "animation"][:max_animations]
-    compositions = sorted(
-        (e for e in entries if e.category == "composition"),
-        key=lambda e: -_score_entry(e, user_prompt),
-    )[:max_compositions]
+    comp_scored = [
+        (e, _score_entry_breakdown(e, user_prompt))
+        for e in entries if e.category == "composition"
+    ]
+    comp_scored.sort(key=lambda pair: (-pair[1]["total"], pair[0].id))
+    compositions = comp_scored[:max_compositions]
+    top_pattern = compositions[0][0].narrative_pattern if compositions else ""
 
     lines: list[str] = [
         "VISUALIZATION CATALOG — patterns you can pattern-match against.",
@@ -293,7 +448,8 @@ def index_for_prompt(
         lines.append("ANIMATION PATTERNS:")
         for e in animations:
             kws = ", ".join(e.topic_keywords[:5])
-            line = f"  • {e.id}: {e.name}"
+            tags = f"[{e.narrative_pattern}]" if e.narrative_pattern != "foundational" else ""
+            line = f"  • {e.id}: {e.name} {tags}".rstrip()
             if kws:
                 line += f" — keywords: {kws}"
             lines.append(line)
@@ -301,15 +457,39 @@ def index_for_prompt(
 
     if compositions:
         lines.append(
-            f"TOPIC COMPOSITIONS — top {len(compositions)} ranked by overlap with the user's concept."
+            f"TOPIC COMPOSITIONS — top {len(compositions)} ranked by 3-tier score "
+            "(keyword + synonym + narrative-pattern)."
         )
         lines.append(
-            "If one matches the topic, USE its pattern (it's pre-validated). "
-            "Don't blindly copy — adapt to the requested length and style."
+            "If the top match has score ≥ 6, USE its pattern as the structural "
+            "backbone of your Scene. Preserve the reveal beat — that's what makes "
+            "the template aha-worthy. Adapt run_times, colors, and dimensions to "
+            "the requested length/style; do NOT swap the narrative move."
         )
         lines.append("")
-        for e in compositions:
-            lines.append(f"--- {e.id}: {e.name} ---")
+        for rank, (e, sb) in enumerate(compositions):
+            score_str = (
+                f"score: {sb['total']} "
+                f"[keyword={sb['keyword']}, synonym={sb['synonym']}, pattern={sb['pattern']}]"
+            )
+            lines.append(f"--- [#{rank+1}] {e.id}: {e.name} ({score_str}) ---")
+            lines.append(
+                f"narrative_pattern: {e.narrative_pattern}; "
+                f"pedagogical_role: {e.pedagogical_role}"
+            )
+            if rank == 0 and sb["total"] >= 6:
+                lines.append(
+                    "★ TOP MATCH (score ≥ 6). Use this composition's reveal beat. "
+                    f"When you adapt this template, preserve the [{e.narrative_pattern}] "
+                    "beat — it is the source of the aha."
+                )
+            elif rank > 0 and top_pattern and e.narrative_pattern != top_pattern:
+                lines.append(
+                    f"skipped: narrative_pattern is {e.narrative_pattern} but the top match's "
+                    f"pattern is {top_pattern}."
+                )
+            if e.aha_paragraph:
+                lines.append(f"Why this is an aha moment: {e.aha_paragraph}")
             if e.when_to_use:
                 lines.append(f"When to use: {e.when_to_use}")
             if e.topic_keywords:

@@ -5,6 +5,8 @@ name: Gradient descent on a parabola
 topic_keywords: [gradient descent, optimization, learning rate, convergence, minimum, calculus, machine learning]
 manim_primitives: [Axes, axes.plot, Dot, Arrow, GrowArrow, Indicate]
 duration_s: 10
+narrative_pattern: parameter-sweep
+pedagogical_role: example
 ---
 
 # Gradient Descent (1D)

@@ -5,6 +5,8 @@ name: FadeIn / FadeOut transitions
 topic_keywords: [fade in, fade out, transition, swap, reveal, dismiss]
 manim_primitives: [FadeIn, FadeOut]
 duration_s: 5
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # FadeIn / FadeOut transitions

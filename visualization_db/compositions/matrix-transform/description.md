@@ -5,6 +5,8 @@ name: Matrix as linear transformation
 topic_keywords: [matrix, linear transformation, basis vectors, i hat j hat, shear, scale, linear algebra]
 manim_primitives: [NumberPlane, Arrow, apply_matrix, MathTex, GrowArrow, VGroup]
 duration_s: 9
+narrative_pattern: parameter-sweep
+pedagogical_role: derivation
 ---
 
 # Matrix as a Linear Transformation (3b1b signature)

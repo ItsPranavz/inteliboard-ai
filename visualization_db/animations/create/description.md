@@ -5,6 +5,8 @@ name: Create shape outline
 topic_keywords: [create, draw, outline, shape, reveal]
 manim_primitives: [Create, Circle, Square, Polygon]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Create — draw a shape's outline

@@ -24,8 +24,22 @@ Style = Literal[
     "historical",
 ]
 
-DEFAULT_PLANNING_MODEL = "deepseek/deepseek-chat-v3.1"
-DEFAULT_REPAIR_MODEL = "anthropic/claude-haiku-4.5"
+# Per-stage model defaults, env-overridable. Modest-tier mix aimed at
+# $0.10-$0.20 per render with one full code+QA repair cycle:
+#   • Plan + code-gen: DeepSeek v3.2 (cheap, supports json_schema).
+#   • Repair:          Claude Haiku 4.5 (multimodal — takes the rendered
+#                       broken frames as image attachments; cheaper than
+#                       Sonnet but materially smarter than Haiku 3 at
+#                       iterative bug-fix-from-screenshot).
+#   • Vision QA:       Gemini 2.5 Flash (set in overlap_check.py).
+import os as _os
+
+DEFAULT_PLANNING_MODEL = _os.environ.get(
+    "INTELIBOARD_PLANNING_MODEL", "deepseek/deepseek-v3.2"
+)
+DEFAULT_REPAIR_MODEL = _os.environ.get(
+    "INTELIBOARD_REPAIR_MODEL", "anthropic/claude-haiku-4.5"
+)
 
 _PLANNING_SKILL_PATH = Path(__file__).parent / "PLANNING_SKILL.md"
 try:
@@ -106,7 +120,7 @@ def make_plan(
     extra_context: str = "",
     temperature: float = 0.6,
     timeout: float = 120.0,
-    max_tokens: int = 8000,
+    max_tokens: int = 12000,
 ) -> dict[str, Any]:
     """Run the planning phase. Returns the plan dict matching PLAN_SCHEMA.
 
@@ -175,6 +189,12 @@ def summarize_plan_for_codegen(
     "audio-first" timing path). Otherwise we fall back to the planner's
     estimate (`duration_s` from the plan).
 
+    Renders each section's `role`, `prior_state`, and `primitive_manifest`
+    as a typed contract the coder executes verbatim — code-gen no longer
+    has to re-decide mobject types/colors/persistence. The section flagged
+    `insight_beat=true` is marked with a ⭐ and an explicit dwell budget,
+    so the coder applies the §6c pacing rules from MANIM_SKILL.
+
     The output instructs the LLM to use `self.next_section(name=...)` as
     a marker between sections so the renderer can emit per-section MP4s
     that we later pad/trim to match audio lengths exactly.
@@ -197,11 +217,17 @@ def summarize_plan_for_codegen(
             f"TARGET TOTAL DURATION: {plan.get('estimated_duration_s', 0):.0f} seconds"
         )
 
+    aha = plan_obj.get("aha_moment", "")
+    arc = plan_obj.get("narrative_arc", "")
+
     lines: list[str] = [
         f"PLAN TITLE: {plan.get('title', '')}",
         target_label,
         f"AUDIENCE: {plan_obj.get('target_audience', '')}",
         f"CONCEPT: {plan_obj.get('concept_summary', '')}",
+        f"NARRATIVE ARC: {arc}",
+        f"AHA MOMENT (preserve this — it is the reason for the video):",
+        f"  → {aha}",
         f"CHOSEN APPROACH: {_approach_name(plan_obj)}",
         "",
         "SECTION TIMING — IMPORTANT",
@@ -209,17 +235,29 @@ def summarize_plan_for_codegen(
         (
             "Use `self.next_section(name=\"<section_name>\")` BETWEEN sections "
             "(not before the first one). The renderer slices the video on these "
-            "markers and we pad/trim each slice to match its audio length. So:"
+            "markers and we pad/trim each slice to match its audio length."
         ),
-        " 1. Build section 1's content; total time should be close to its target.",
-        " 2. `self.next_section(name=\"<section 2 name>\")` ends section 1.",
-        " 3. Build section 2's content; etc.",
         (
             "Each section's animations + final `self.wait()` should sum to its "
             "target duration. We'll pad shortfalls (clone last frame) and trim "
             "overruns automatically, but staying within ±1s of the target keeps "
             "the visual rhythm tight."
         ),
+        "",
+        "ROLE-DRIVEN PACING (MANIM_SKILL §6c — keep this in mind per section):",
+        "  hook    → run_time 1.5-2.0; brief wait 0.5-1.0",
+        "  setup   → run_time 2.0-2.5; wait 0.8-1.2 (let definitions settle)",
+        "  build   → run_time 1.5-2.0; wait 0.5-0.8",
+        "  reveal⭐ → run_time 2.5-3.0 for KEY animation, then self.wait(2.0-2.5) DWELL",
+        "  payoff  → run_time 1.0-1.5; wait 0.8-1.2",
+        "  recap   → run_time 0.8-1.2; wait 0.5",
+        "",
+        "PRIMITIVE MANIFEST (from the planner — execute this contract):",
+        "  For each section the planner has committed to specific mobject types,",
+        "  colors, and persistence flags. Use those exact Manim classes and colors.",
+        "  When a mobject has `persists_into_next_section=true`, transition to the",
+        "  next section via ReplacementTransform on that mobject, NOT FadeOut —",
+        "  see MANIM_SKILL §6b for the continuity rule.",
         "",
         "SECTIONS (implement these in order):",
     ]
@@ -230,12 +268,51 @@ def summarize_plan_for_codegen(
         else:
             target_s = section.get("duration_s", 0)
             target_line = f"target: {target_s:.1f}s (planner estimate)"
-        lines.append(
-            f"\n[{i}] {section['name']}  —  {target_line}\n"
-            f"    visualization: {section['visualization']}\n"
-            f"    caption (on-screen): {section['caption']!r}\n"
-            f"    narration (spoken):  {section['narration']!r}"
-        )
+
+        role = section.get("role", "")
+        is_insight = bool(section.get("insight_beat", False))
+        prior_state = section.get("prior_state", "")
+        manifest = section.get("primitive_manifest", []) or []
+
+        # Build the section header, marking the insight beat.
+        if is_insight:
+            header = (
+                f"\n[{i}] {section['name']} — role: {role.upper()} ⭐ insight_beat — {target_line}"
+            )
+        elif role:
+            header = f"\n[{i}] {section['name']} — role: {role} — {target_line}"
+        else:
+            header = f"\n[{i}] {section['name']} — {target_line}"
+        lines.append(header)
+
+        if is_insight:
+            lines.append(
+                "    ⭐ THIS IS THE AHA MOMENT. The TTS audio for this section already "
+                "includes ~1.5s of trailing silence; do NOT animate during that dwell."
+            )
+            lines.append(
+                "    ⭐ Use TransformMatchingTex, a zoom, a juxtaposition, OR a color-coded"
+            )
+            lines.append(
+                "    ⭐ correspondence (see MANIM_SKILL §6d). End with self.wait(2.0+)."
+            )
+
+        if prior_state:
+            lines.append(f"    prior_state: {prior_state}")
+
+        if manifest:
+            lines.append("    primitive_manifest:")
+            for item in manifest:
+                mob = item.get("mobject", "?")
+                role_m = item.get("role", "?")
+                color = item.get("color", "?")
+                persists = item.get("persists_into_next_section", False)
+                persist_note = " — PERSISTS (morph forward, do NOT FadeOut)" if persists else ""
+                lines.append(f"      • {mob} ({role_m}, {color}){persist_note}")
+
+        lines.append(f"    visualization: {section.get('visualization', '')}")
+        lines.append(f"    caption (on-screen): {section.get('caption', '')!r}")
+        lines.append(f"    narration (spoken):  {section.get('narration', '')!r}")
     return "\n".join(lines)
 
 

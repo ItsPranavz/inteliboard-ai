@@ -10,7 +10,7 @@ vision-LLM QA stages: layout overlap detection, audio-visual sync verification,
 and repair loops that send feedback back to the code-gen LLM until it converges.
 
 Powered by:
-- **[DeepSeek Chat V3.1](https://openrouter.ai/deepseek/deepseek-chat-v3.1)** via OpenRouter for planning + code generation (default — cheap and fast)
+- **[Claude Sonnet 4.6](https://openrouter.ai/anthropic/claude-sonnet-4.6)** via OpenRouter for planning, code generation, and repair (default — strong Manim output); **[Gemini 2.5 Pro](https://openrouter.ai/google/gemini-2.5-pro)** for vision QA. Override with `INTELIBOARD_MODEL=deepseek/deepseek-v3.2` for a cheaper run.
 - **[Manim Community Edition](https://docs.manim.community)** v0.20.1 for rendering
 - Two skill guides injected into the system prompts:
   - **[PLANNING_SKILL.md](inteliboard/PLANNING_SKILL.md)** — pedagogy (Mayer's principles, Cognitive Load Theory, CPA scaffolding), brainstorming framework, visualization techniques, style archetypes, difficulty calibration
@@ -94,7 +94,7 @@ Options:
 | `--style {auto,technical,storytelling,socratic,example-driven,visual-first,historical}` | `auto` | Explanation archetype |
 | `--no-planning` | off | Skip the planning phase (faster + cheaper, lower quality) |
 | `--quality {l,m,h}` | `m` | l=480p15, m=720p30, h=1080p60 |
-| `--model` | `$INTELIBOARD_MODEL` or `deepseek/deepseek-chat-v3.1` | Used for both planning and code-gen |
+| `--model` | `$INTELIBOARD_MODEL` or `anthropic/claude-sonnet-4.6` | Used for both planning and code-gen |
 | `--max-retries` | `3` | Repair attempts on render / layout / sync failure |
 | `--output-dir` | `output` | Where the `.mp4`, `.py`, and `.plan.json` land |
 | `--no-open` | off | Skip auto-launching QuickTime |

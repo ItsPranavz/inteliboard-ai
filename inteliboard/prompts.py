@@ -91,16 +91,136 @@ MANIM_SKILL — the source of truth for HOW to write the code
 """
 
 
-def _build_system_prompt(difficulty: str, length_band: str, style: str) -> str:
-    return (
+_NO_LATEX_CONSTRAINT = """\
+
+═════════════════════════════════════════════════════════════════════════
+⚠️  ENVIRONMENT CONSTRAINT — LaTeX is NOT INSTALLED on this machine
+═════════════════════════════════════════════════════════════════════════
+
+`latex` (and `pdflatex`) are unavailable. This means **`MathTex` and
+`Tex` WILL CRASH the render** with `FileNotFoundError: 'latex'`. You
+MUST NOT use them. Anywhere in this codebase where MANIM_SKILL says to
+use MathTex, you instead use `Text` (Pango) with Unicode math glyphs.
+
+**Forbidden in this run:** `MathTex(...)`, `Tex(...)`,
+`TransformMatchingTex`, `set_color_by_tex`, anything LaTeX-dependent.
+
+**Required substitutions:**
+
+| LaTeX intent | Use instead |
+|---|---|
+| `MathTex(r"a^2 + b^2 = c^2")` | `Text("a² + b² = c²", font="sans")` |
+| `MathTex(r"\\sin^2 \\theta + \\cos^2 \\theta = 1")` | `Text("sin²θ + cos²θ = 1")` |
+| `MathTex(r"\\int_0^1 x^2 dx")` | `Text("∫₀¹ x² dx")` |
+| `MathTex(r"\\frac{d}{dx}")` | `Text("d/dx")` or `Text("dy/dx")` |
+| `MathTex(r"\\lim_{x\\to 0}")` | `Text("lim (x→0)")` |
+| `MathTex(r"\\sum_{i=0}^n")` | `Text("Σᵢ₌₀ⁿ")` |
+| `MathTex(r"\\sqrt{x}")` | `Text("√x")` |
+| `TransformMatchingTex(a, b)` | `ReplacementTransform(a, b)` on `Text` mobjects |
+
+**Unicode math glyph cheat sheet** (these all work in `Text` via Pango):
+- Operators: × ÷ ± ∓ · ≠ ≤ ≥ ≈ ≡ ∝ ∞
+- Greek: α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ τ φ χ ψ ω Α Β Γ Δ Θ Λ Σ Φ Ω
+- Calculus: ∂ ∇ ∫ ∮ ∑ ∏ ′ ″ ‴
+- Set/logic: ∈ ∉ ⊂ ⊆ ∪ ∩ ∧ ∨ ¬ ∀ ∃
+- Subscripts: ₀ ₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₐ ₑ ₕ ᵢ ⱼ ₖ ₗ ₘ ₙ ₒ ₚ ᵣ ₛ ₜ ᵤ ᵥ ₓ
+- Superscripts: ⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁺ ⁻ ⁼ ⁽ ⁾ ⁿ
+- Fractions: ½ ⅓ ⅔ ¼ ¾ ⅕ ⅖ ⅗ ⅘ ⅙ ⅛
+- Arrows: → ← ↔ ⇒ ⇐ ⇔ ↦ ↗ ↘
+
+If a formula cannot be cleanly written with these glyphs (e.g. complex
+nested fractions, integrals with multiple limits), build it from a
+`VGroup` of `Text` mobjects arranged with `.arrange(...)` —
+`numerator.next_to(bar, UP)`, `denominator.next_to(bar, DOWN)`, etc.
+
+The viewer cares about clarity, not LaTeX kerning. A `Text("a² = b² + c²")`
+rendered cleanly is better than a crashed render.
+"""
+
+
+# Short, loud preamble injected at the VERY TOP of the system prompt when
+# latex isn't available. The longer constraint block goes at the bottom
+# (after MANIM_SKILL) so the LLM sees the rule twice — once before reading
+# the skill (priming) and once after (overriding any MathTex guidance in
+# MANIM_SKILL).
+_NO_LATEX_PREAMBLE = """\
+═════════════════════════════════════════════════════════════════════════
+⚠️  CRITICAL ENVIRONMENT CONSTRAINT — `latex` IS NOT INSTALLED
+═════════════════════════════════════════════════════════════════════════
+
+DO NOT use `MathTex`, `Tex`, `TransformMatchingTex`, or `set_color_by_tex`
+anywhere in your output. Manim cannot render them — the render WILL crash
+with `FileNotFoundError: 'latex'` and the run will fail.
+
+ALSO FORBIDDEN — IMPLICIT LATEX (these silently invoke `latex`):
+
+• `Axes(..., axis_config={"include_numbers": True})` WITHOUT
+  `"label_constructor": Text` in the same dict. Tick labels render via
+  MathTex by default. Always pass `"label_constructor": Text`.
+• `NumberLine(include_numbers=True, ...)` without `label_constructor=Text`.
+• `axes.get_axis_label("x")`, `axes.get_x_axis_label(...)`,
+  `axes.get_y_axis_label(...)`, `axes.get_graph_label(curve, "...")` —
+  all of these wrap the label in MathTex. Use
+  `Text("x", font_size=20).next_to(axes.x_axis, DOWN, buff=0.3)` instead.
+• `Title("...")` — uses Tex internally. Use
+  `Text("...", font_size=36).to_edge(UP, buff=0.5)` instead.
+• `axes.add_coordinates()` — same issue. Don't call it.
+
+REQUIRED PATTERN for axes:
+
+```python
+# RIGHT — Pango Text for tick labels, no latex
+axes = Axes(
+    x_range=[0, 5, 1], y_range=[0, 5, 1],
+    x_length=6, y_length=4,
+    axis_config={
+        "include_numbers": True,
+        "label_constructor": Text,   # ← required
+        "font_size": 18,
+    },
+)
+# Axis labels: build with Text + next_to, never get_axis_label
+x_label = Text("Stock price", font_size=20).next_to(axes.x_axis, DOWN, buff=0.3)
+y_label = Text("Payoff", font_size=20).next_to(axes.y_axis, LEFT, buff=0.3).rotate(PI/2)
+self.add(axes, x_label, y_label)
+```
+
+For equations, use `Text(...)` with Unicode math glyphs: a² + b² = c²,
+sin²θ + cos²θ = 1, ∫₀¹ x² dx, π, θ, Σ, →, ±, etc. The full substitution
+table and glyph cheat sheet is at the BOTTOM of this system prompt.
+
+Anywhere MANIM_SKILL (below) mentions MathTex, Tex, Title, or
+get_axis_label, you must mentally substitute the no-LaTeX equivalents
+above. This rule WINS over MANIM_SKILL where they conflict.
+
+═════════════════════════════════════════════════════════════════════════
+"""
+
+
+def _build_system_prompt(
+    difficulty: str,
+    length_band: str,
+    style: str,
+    has_latex: bool = True,
+) -> str:
+    parts: list[str] = []
+    if not has_latex:
+        # Top-of-prompt preamble — primes the LLM BEFORE it reads
+        # MANIM_SKILL's MathTex guidance.
+        parts.append(_NO_LATEX_PREAMBLE)
+    parts.append(
         _INSTRUCTIONS_TEMPLATE.format(
             difficulty=difficulty,
             length_band=length_band,
             style=style,
         )
-        + "\n\n"
-        + _MANIM_SKILL
     )
+    parts.append("")
+    parts.append(_MANIM_SKILL)
+    if not has_latex:
+        # Detailed constraint with substitution table + glyph cheat sheet.
+        parts.append(_NO_LATEX_CONSTRAINT)
+    return "\n\n".join(parts)
 
 
 _FEW_SHOT_USER = """\
@@ -230,9 +350,23 @@ def build_messages(
     length_band: str = "auto",
     style: str = "auto",
     repair_context: dict[str, str] | None = None,
+    repair_frames: "list[tuple[str, str]] | None" = None,
+    graphics_block: str = "",
+    has_latex: bool = True,
 ) -> list[dict[str, Any]]:
-    """Assemble chat messages: system + few-shot + (plan + user) (+ optional repair)."""
-    system_prompt = _build_system_prompt(difficulty, length_band, style)
+    """Assemble chat messages: system + few-shot + (plan + user) (+ optional repair).
+
+    `graphics_block` (when non-empty) is the pre-rendered EXTERNAL GRAPHICS
+    block from `graphics.format_assets_for_codegen` — local paths the coder
+    must load via ImageMobject / SVGMobject (see MANIM_SKILL §6e).
+
+    `has_latex=False` injects a hard constraint forbidding MathTex/Tex —
+    the local machine lacks `latex` and any LaTeX-using code crashes the
+    renderer with FileNotFoundError.
+    """
+    system_prompt = _build_system_prompt(
+        difficulty, length_band, style, has_latex=has_latex
+    )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": _FEW_SHOT_USER},
@@ -257,11 +391,16 @@ def build_messages(
             "from the listed primitives.\n"
         ) if catalog_block else ""
 
+        graphics_section = (
+            f"\n\n{graphics_block}\n"
+        ) if graphics_block else ""
+
         user_msg = (
             f"Concept: {user_prompt}\n\n"
             "Plan to implement (from the planning phase — follow it exactly):\n\n"
             f"{plan_summary}"
-            f"{catalog_section}\n"
+            f"{catalog_section}"
+            f"{graphics_section}\n"
             "Now produce the JSON object: scene_name, python_code, narration."
         )
     else:
@@ -282,71 +421,23 @@ def build_messages(
         )
         messages.append({"role": "assistant", "content": broken_assistant})
 
+        # ───── ONE consolidated repair branch ─────
+        # Two pre-render keys (stderr, precheck_summary) plus a single
+        # post-render key (qa_issues) carry every kind of feedback the
+        # downstream pipeline produces. The repair LLM gets the broken
+        # code + a structured diagnosis + (when available) the actual
+        # rendered frames as multimodal image parts.
         if "stderr" in repair_context:
             stderr = repair_context["stderr"]
             user_msg = (
-                "Your last scene failed to render. Manim stderr (truncated):\n"
-                f"```\n{stderr}\n```\n"
-                "Diagnose the bug and return a fixed JSON object matching the schema. "
-                "Pay special attention to LAYOUT — captions must use "
-                "`.to_edge(DOWN, buff=0.5)`, only one caption visible at a time, "
-                "and FadeOut old captions before adding new ones. "
+                "Your last scene FAILED TO RENDER. Manim stderr (last lines):\n"
+                f"```\n{stderr[-2000:]}\n```\n\n"
+                "Diagnose the bug from the traceback and return a fixed JSON "
+                "object matching the schema. Common causes:\n"
+                "• Wrong API: a Manim function was renamed or removed.\n"
+                "• LaTeX call when `latex` is missing (use Text + Unicode).\n"
+                "• Indentation / missing import / typo.\n\n"
                 "Return JSON only — no prose."
-            )
-        elif "layout_summary" in repair_context:
-            layout = repair_context["layout_summary"]
-            user_msg = (
-                "Your last scene rendered, but a visual QA pass found LAYOUT problems:\n\n"
-                f"{layout}\n\n"
-                "Frame coordinates: x ∈ [-7.1, 7.1], y ∈ [-4, 4]. The QA output "
-                "names which failure pattern matched (1, 2, 3, or 4). Pick the "
-                "matching fix:\n\n"
-                "Pattern 1 (overlap) — separate the colliding mobjects: increase "
-                "  buff on the relevant `next_to` / `to_edge` / `arrange` call, OR "
-                "  shift one element to a different region (UP / DOWN / LEFT / "
-                "  RIGHT band).\n"
-                "Pattern 2 (off-frame) — move the mobject inside [-7.1, 7.1] × "
-                "  [-4, 4]. Common cause: a label placed with `next_to(target, "
-                "  RIGHT, buff=...)` when target is already at the right edge.\n"
-                "Pattern 3 (text spilling out of box) — the `SurroundingRectangle`/"
-                "  `Rectangle` that wraps the text doesn't have enough padding. "
-                "  See MANIM_SKILL §3a. Bump `buff=` to 0.30 (0.40 for multi-line). "
-                "  If the box is fixed-size and the text is too big, either "
-                "  enlarge the box (`width = text.width + 0.6`) or shrink the "
-                "  text (`MathTex(...).scale_to_fit_width(box.width - 0.6)`).\n"
-                "Pattern 4 (squished graph) — the `y_range` (or `x_range`) is "
-                "  much wider than the data. See MANIM_SKILL §9a. Tighten the "
-                "  range to ~1.3× the actual data extent. For y = sin(x) use "
-                "  `y_range=[-1.5, 1.5, 0.5]`; for y = x² on [-2, 2] use "
-                "  `y_range=[-1, 4.5, 1]`. Pick a tick step that gives 4-8 "
-                "  ticks across the range.\n\n"
-                "Revise the scene applying the right fix per issue. Return JSON only."
-            )
-        elif "sync_summary" in repair_context:
-            sync = repair_context["sync_summary"]
-            user_msg = (
-                "Your last scene rendered and the layout is OK, but an AUDIO-VISUAL "
-                "SYNC check found that the narration is talking about things that "
-                "are NOT on screen at the moment:\n\n"
-                f"{sync}\n\n"
-                "These mismatches must be resolved. For EACH issue, choose one fix:\n"
-                "(A) ADD the missing visual to the relevant section. If the narrator "
-                "    says 'imagine getting from home to school', show a small home and "
-                "    school icon plus an arrow path during that beat.\n"
-                "(B) KEEP the previous visual on screen longer. If the narrator is "
-                "    still talking about an arrow but the arrow has faded, delay the "
-                "    FadeOut until after the narration sentence finishes.\n"
-                "(C) REWRITE the narration sentence to describe what's actually shown. "
-                "    If the screen has a vector with a compass but the narrator was "
-                "    going to talk about scalars, change the narration to be about "
-                "    that vector instead.\n"
-                "(D) SPLIT the section into two — show visual A while narrating A, "
-                "    then transition to visual B while narrating B.\n\n"
-                "It is NOT enough to just lengthen `self.wait()` — that won't fix "
-                "the case where a different topic is being described. Look at each "
-                "specific mismatch and pick the right fix.\n\n"
-                "Return the full revised JSON object — scene_name, python_code, "
-                "narration. JSON only."
             )
         elif "precheck_summary" in repair_context:
             pre = repair_context["precheck_summary"]
@@ -357,14 +448,54 @@ def build_messages(
                 "Apply the right fix per issue:\n"
                 "• If a section is too short for its narration: lengthen its "
                 "  `self.wait()` calls so total section time ≥ words × 0.4 s.\n"
-                "• If narration describes something not in the visualization: "
-                "  EITHER add the missing visual to the section, OR rewrite the "
-                "  narration sentence to match what's drawn, OR move the sentence "
-                "  to a section whose visualization matches it.\n"
-                "• Match numerical values (if narration says vector (3,4), the "
-                "  code must place a vector at (3,4), not (3,2)).\n\n"
+                "• If `self.next_section(...)` is missing on a boundary: add it.\n"
+                "• If the static check flagged `latex_missing`: replace MathTex/Tex "
+                "  with `Text(...)` + Unicode math; for axis_config with "
+                "  `include_numbers=True`, also pass `label_constructor=Text`.\n"
+                "• If `missing_cleanup`: add `self.play(FadeOut(...))` on still-"
+                "  visible mobjects BEFORE the next `self.next_section(...)`.\n"
+                "• If `dimensional_mismatch`: either rewrite the narration to be "
+                "  2D-faithful OR use `class X(ThreeDScene)` + `ThreeDAxes`.\n"
+                "• If `dwell`: add `self.wait(2.0)` at the END of the reveal section.\n"
+                "• If `layout`: pin titles via `.to_edge(UP, buff=0.4)` and don't "
+                "  stack two mobjects at ORIGIN without FadeOut between them.\n\n"
                 "Return the full revised JSON: scene_name, python_code, narration. "
                 "JSON only."
+            )
+        elif "qa_issues" in repair_context:
+            # Unified post-render repair. Each issue carries its own
+            # per-finding `fix` hint from the vision LLM (overlap,
+            # sync_check, semantic_qa all emit one) so we no longer need
+            # a long fallback fix-table here. Frames attach below as
+            # multimodal image parts — the LLM SEES the broken thing.
+            qa = repair_context["qa_issues"]
+            failing_label = (repair_context.get("failing_sections_label") or "").strip()
+            scope_directive = ""
+            if failing_label:
+                scope_directive = (
+                    f"⚠️ **SCOPE OF REWRITE — strict.** Only sections "
+                    f"{failing_label} are failing. EVERY OTHER section "
+                    f"(every block between two `self.next_section(...)` "
+                    f"markers that isn't named above) MUST be returned "
+                    f"BYTE-FOR-BYTE IDENTICAL to your previous attempt. "
+                    f"Do NOT 'improve', refactor, or re-style passing "
+                    f"sections — they already pass QA and any change "
+                    f"risks breaking them. Focus all your effort on the "
+                    f"failing section(s).\n\n"
+                )
+            user_msg = (
+                "Your last scene rendered, but POST-RENDER VISUAL QA found "
+                "problems. The attached frames are the actual rendered "
+                "frames; compare them to the plan:\n\n"
+                f"{qa}\n\n"
+                f"{scope_directive}"
+                "Act on each `fix:` hint above EXACTLY — don't paraphrase a "
+                "named Manim construct. Captions only at "
+                "`.to_edge(DOWN, buff=0.4)`, one at a time, FadeOut the "
+                "previous before showing the next. Mobjects must stay "
+                "inside x ∈ [-7.1, 7.1], y ∈ [-4, 4].\n\n"
+                "Return the full revised JSON: scene_name, python_code, "
+                "narration. JSON only."
             )
         else:
             user_msg = (
@@ -372,5 +503,29 @@ def build_messages(
                 "JSON object matching the schema. JSON only."
             )
 
-        messages.append({"role": "user", "content": user_msg})
+        # If the caller supplied frame paths (the actual rendered frames
+        # the QA flagged), attach them as multimodal image parts to the
+        # repair user message so the LLM SEES what it produced rather
+        # than only reading a text diagnosis. Vision-equipped models
+        # (Claude, Gemini, GPT-4o) handle this; text-only models ignore
+        # the image parts gracefully.
+        if repair_frames:
+            from pathlib import Path as _Path
+            from ._image_util import encode_for_vision
+            content_parts: list[dict[str, Any]] = [{"type": "text", "text": user_msg}]
+            for caption, path in repair_frames:
+                p = _Path(path)
+                if not p.is_file():
+                    continue
+                image_url = encode_for_vision(p)
+                content_parts.append(
+                    {"type": "text", "text": f"\n[Frame: {caption}]"}
+                )
+                content_parts.append({
+                    "type": "image_url",
+                    "image_url": {"url": image_url},
+                })
+            messages.append({"role": "user", "content": content_parts})
+        else:
+            messages.append({"role": "user", "content": user_msg})
     return messages

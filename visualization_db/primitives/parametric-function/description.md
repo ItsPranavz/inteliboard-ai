@@ -5,6 +5,8 @@ name: ParametricFunction
 topic_keywords: [parametric, curve, lissajous, spiral, circle, trajectory]
 manim_primitives: [ParametricFunction, Create]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # ParametricFunction

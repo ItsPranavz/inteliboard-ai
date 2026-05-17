@@ -5,6 +5,8 @@ name: Vector (origin-anchored arrow)
 topic_keywords: [vector, magnitude direction, force, velocity, basis, coordinates]
 manim_primitives: [Vector, NumberPlane, GrowArrow, MathTex]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Vector (origin-anchored arrow)

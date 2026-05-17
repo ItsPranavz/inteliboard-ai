@@ -5,6 +5,8 @@ name: Bubble sort visualization
 topic_keywords: [bubble sort, sorting algorithm, comparison, swap, in-place, computer science]
 manim_primitives: [Rectangle, VGroup, Transform, set_color, animate.move_to]
 duration_s: 13
+narrative_pattern: lagged-decomposition
+pedagogical_role: example
 ---
 
 # Bubble Sort Visualization

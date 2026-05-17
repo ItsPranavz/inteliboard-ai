@@ -5,6 +5,8 @@ name: Circle
 topic_keywords: [circle, ring, disc, orbit, highlight, focal-point, radius]
 manim_primitives: [Circle, Create, DrawBorderThenFill, LaggedStart, color_gradient]
 duration_s: 7
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Circle

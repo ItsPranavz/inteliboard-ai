@@ -5,6 +5,8 @@ name: LaggedStart staggered reveal
 topic_keywords: [lagged start, staggered, sequence, list, build up, reveal]
 manim_primitives: [LaggedStart, GrowFromCenter, Write]
 duration_s: 7
+narrative_pattern: lagged-decomposition
+pedagogical_role: primitive
 ---
 
 # LaggedStart — staggered reveal

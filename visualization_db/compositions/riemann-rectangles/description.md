@@ -5,6 +5,8 @@ name: Riemann rectangles approximation
 topic_keywords: [riemann sum, integration, area under curve, definite integral, calculus, approximation]
 manim_primitives: [Axes, axes.plot, axes.get_riemann_rectangles, ReplacementTransform, LaggedStart]
 duration_s: 11
+narrative_pattern: lagged-decomposition
+pedagogical_role: derivation
 ---
 
 # Riemann Rectangles (Area under a Curve)

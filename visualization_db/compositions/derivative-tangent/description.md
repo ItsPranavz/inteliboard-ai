@@ -5,6 +5,8 @@ name: Derivative as tangent slope
 topic_keywords: [derivative, slope, tangent, calculus, instantaneous rate, parabola, f prime]
 manim_primitives: [Axes, axes.plot, ValueTracker, always_redraw, DecimalNumber, Line]
 duration_s: 10
+narrative_pattern: parameter-sweep
+pedagogical_role: derivation
 ---
 
 # Derivative as Tangent Slope

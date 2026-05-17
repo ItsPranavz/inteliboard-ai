@@ -5,6 +5,8 @@ name: Write text reveal
 topic_keywords: [write, reveal, pen stroke, text, equation, handwriting]
 manim_primitives: [Write, MathTex, Text]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Write — pen-stroke text reveal

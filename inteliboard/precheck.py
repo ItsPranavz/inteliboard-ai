@@ -1,42 +1,53 @@
-"""Pre-render checks: catch issues BEFORE the slow render step.
+"""Deterministic AST-based pre-render checks.
 
-Two layers:
-  1. `static_check` — zero-cost AST analysis. Confirms the code parses and
-     sums `self.play(run_time=...)` + `self.wait(...)` durations against
-     the narration's word count (must be ≥ words × 0.4 s, conservative
-     150 wpm).
-  2. `semantic_check` — one cheap text-LLM call. Reviews the generated
-     code + plan + narration for narration-vs-visualization mismatches
-     ("narrator says scalar but code draws a vector arrow").
+INTENTIONALLY LLM-free. Catches deterministic, well-understood bugs
+*before* a render is attempted — saves ~30 s of Manim render time
+each time a bug fires here. Post-render vision QA still runs and is
+the source of truth for visual issues.
 
-Either failing means we DON'T render — we feed the issues back to the
-code-gen LLM and try again. The render step only runs once pre-checks pass
-(or we hit the pre-render iteration cap).
+What stays (proven valuable, low false-positive rate):
+  • `find_forbidden_latex_calls` + `patch_implicit_latex`: keep
+    `MathTex` / `Tex` / `Title(...)` / `axis_config{include_numbers}`
+    from crashing the render when `latex` isn't installed.
+  • `_check_axis_range_fit`: the "y_range = [0, 1000] but data hits
+    0.5" squished-graph bug — found by the user via screenshot,
+    catches it deterministically with a tiny numpy eval.
+  • `check_narration_3d_promise`: narration says "3D surface" but
+    Scene is `Scene` not `ThreeDScene`.
+  • Basic duration sanity check (narration words × 0.4 s ≤ total
+    `self.play(run_time=...)` + `self.wait(...)`).
 
-After render, `overlap_check.py` and `sync_check.py` still do final
-ground-truth visual QA — that hasn't changed.
+What was DROPPED in the 2026-05-18 refactor (vision QA handles
+the same signal post-render, faster and more accurately):
+  • `_detect_layout_problems` — pattern-matched "title not pinned",
+    "stacked at ORIGIN", "multiple captions visible". Vision overlap
+    sweep catches the rendered version.
+  • `find_missing_section_cleanup` — required FadeOut/Replacement-
+    Transform between `next_section` markers. Vision overlap sees
+    the actual stacked mobjects.
+  • `estimate_per_section_durations` + `count_next_section_calls`
+    + insight-beat dwell check. Per-section drift is caught by the
+    sync check (narration vs. screen at sentence midpoints).
 """
 
 from __future__ import annotations
 
 import ast
-import json
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from openai import OpenAI
-
-from ._call import call_json
-
-
-# A cheap text-only model for semantic precheck. Override per-call if you want
-# something stronger (claude-haiku-4.5 is more conservative).
-DEFAULT_PRECHECK_MODEL = "google/gemini-2.5-flash-lite"
+# Kept only for downstream API compatibility — pipeline.py still reads
+# this constant when forwarding `--precheck-model` to the post-render
+# vision QA. No LLM calls happen inside this module.
+DEFAULT_PRECHECK_MODEL = os.environ.get(
+    "INTELIBOARD_PRECHECK_MODEL", "google/gemini-2.5-flash"
+)
 
 # Conservative reading pace: 0.4 s per word ≈ 150 words per minute.
 SECONDS_PER_WORD = 0.4
 
-# Default sentinels used by Manim when no run_time / wait duration is given.
+# Defaults Manim uses when no run_time / duration is given.
 _DEFAULT_PLAY_RUN_TIME = 1.0
 _DEFAULT_WAIT = 1.0
 
@@ -49,8 +60,8 @@ _DEFAULT_WAIT = 1.0
 @dataclass
 class PrecheckIssue:
     section_idx: int | None
-    kind: str       # "syntax" | "duration" | "narration_visual_mismatch" | "structure"
-    severity: str   # "minor" | "major"
+    kind: str        # "syntax" | "duration" | "latex_missing" | "axis_range_mismatch" | "dimensional_mismatch"
+    severity: str    # "minor" | "major"
     description: str
 
 
@@ -65,14 +76,21 @@ class PrecheckReport:
 
 
 # ---------------------------------------------------------------------------
-# Static (AST) check — zero cost, deterministic
+# AST helpers
 # ---------------------------------------------------------------------------
 
 
 def _const_value(node: ast.AST) -> float | None:
-    """Extract a numeric constant from an AST node. None if it isn't one."""
+    """Extract a numeric constant. Handles unary +/- so `[-2, 2]` parses."""
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.operand, ast.Constant):
+        if isinstance(node.operand.value, (int, float)):
+            v = float(node.operand.value)
+            if isinstance(node.op, ast.USub):
+                return -v
+            if isinstance(node.op, ast.UAdd):
+                return v
     return None
 
 
@@ -89,7 +107,7 @@ def _self_method_call(node: ast.AST) -> str | None:
 
 
 def _call_duration(node: ast.Call, method: str) -> float:
-    """Return the duration contribution of a `self.play()` or `self.wait()` call."""
+    """Return duration contribution of `self.play()` / `self.wait()`."""
     if method == "play":
         for kw in node.keywords:
             if kw.arg == "run_time":
@@ -112,16 +130,11 @@ def _call_duration(node: ast.Call, method: str) -> float:
 
 
 def estimate_scene_duration(code: str) -> float:
-    """Sum up `self.play(run_time=...)` and `self.wait(...)` durations.
-
-    Returns the estimated total seconds the scene will run. Returns -1 if
-    the code can't be parsed.
-    """
+    """Sum `self.play(run_time=...)` + `self.wait(...)` durations. -1 on parse error."""
     try:
         tree = ast.parse(code)
     except SyntaxError:
         return -1.0
-
     total = 0.0
     for node in ast.walk(tree):
         method = _self_method_call(node)
@@ -130,68 +143,399 @@ def estimate_scene_duration(code: str) -> float:
     return total
 
 
-def estimate_per_section_durations(code: str) -> list[float]:
-    """Split the scene at `self.next_section(...)` boundaries and return one
-    duration estimate per section.
+# ---------------------------------------------------------------------------
+# Axis-range fit check — the "y_range=[0, 1000] but data hits 0.5" bug
+# ---------------------------------------------------------------------------
 
-    The first section starts at the top of `construct(self)`. Each subsequent
-    `self.next_section(...)` call closes the prior section and opens a new
-    one. Returns [] if `construct(self)` can't be located.
+
+def _eval_function_range(
+    func_src: str,
+    x_min: float, x_max: float,
+    n_samples: int = 25,
+) -> tuple[float, float] | None:
+    """Numerically evaluate a lambda body over [x_min, x_max]. None on failure."""
+    import math
+    import numpy as np
+
+    safe_globals = {
+        "__builtins__": {},
+        "math": math, "np": np,
+        "PI": math.pi, "TAU": math.tau, "E": math.e,
+        "sin": math.sin, "cos": math.cos, "tan": math.tan,
+        "asin": math.asin, "acos": math.acos, "atan": math.atan,
+        "exp": math.exp, "log": math.log, "sqrt": math.sqrt,
+        "abs": abs, "min": min, "max": max,
+    }
+    ys: list[float] = []
+    try:
+        compiled = compile(func_src, "<axis_check>", "eval")
+    except (SyntaxError, ValueError):
+        return None
+    if n_samples < 2:
+        n_samples = 2
+    step = (x_max - x_min) / (n_samples - 1)
+    for i in range(n_samples):
+        x = x_min + i * step
+        try:
+            y = eval(compiled, safe_globals, {"x": x, "t": x})  # noqa: S307
+        except Exception:
+            return None
+        if isinstance(y, (int, float)) and math.isfinite(y):
+            ys.append(float(y))
+    if len(ys) < 2:
+        return None
+    return min(ys), max(ys)
+
+
+def _check_axis_range_fit(code: str) -> list[PrecheckIssue]:
+    """Catch "y-axis goes to 1000 but data hits 0.5" squished-graph bugs."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    issues: list[PrecheckIssue] = []
+
+    # Gather (axes_var_name, y_lo, y_hi) for every Axes() assignment.
+    axes_decls: list[tuple[str, float, float]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target = node.targets[0]
+        if not isinstance(target, ast.Name):
+            continue
+        if not isinstance(node.value, ast.Call):
+            continue
+        call = node.value
+        func = call.func
+        name = (
+            func.id if isinstance(func, ast.Name)
+            else func.attr if isinstance(func, ast.Attribute)
+            else None
+        )
+        if name not in ("Axes", "ThreeDAxes", "NumberPlane"):
+            continue
+        y_range = None
+        for kw in call.keywords:
+            if kw.arg == "y_range" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                vals = [_const_value(e) for e in kw.value.elts]
+                if len(vals) >= 2 and vals[0] is not None and vals[1] is not None:
+                    y_range = (float(vals[0]), float(vals[1]))
+                break
+        if y_range is not None:
+            axes_decls.append((target.id, y_range[0], y_range[1]))
+
+    if not axes_decls:
+        return []
+
+    # For each axes declaration, find a matching .plot(lambda...) call.
+    for axes_name, y_lo, y_hi in axes_decls:
+        y_span = y_hi - y_lo
+        if y_span <= 0:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not isinstance(func, ast.Attribute):
+                continue
+            if not isinstance(func.value, ast.Name) or func.value.id != axes_name:
+                continue
+            if func.attr not in ("plot", "get_graph"):
+                continue
+            if not node.args:
+                continue
+            lam = node.args[0]
+            if not isinstance(lam, ast.Lambda):
+                continue
+            x_lo, x_hi = -7.0, 7.0
+            for kw in node.keywords:
+                if kw.arg == "x_range" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                    vals = [_const_value(e) for e in kw.value.elts]
+                    if len(vals) >= 2 and vals[0] is not None and vals[1] is not None:
+                        x_lo, x_hi = float(vals[0]), float(vals[1])
+                    break
+            try:
+                body_src = ast.unparse(lam.body)
+            except Exception:
+                continue
+            result = _eval_function_range(body_src, x_lo, x_hi)
+            if result is None:
+                continue
+            actual_lo, actual_hi = result
+            actual_span = actual_hi - actual_lo
+            if actual_span <= 0:
+                continue
+            fill_ratio = actual_span / y_span
+            if fill_ratio < 0.30 and y_span > 2 * actual_span:
+                pad = max(0.15 * actual_span, 0.5)
+                tight_lo = round(
+                    max(actual_lo - pad, 0) if actual_lo >= 0 else actual_lo - pad, 2,
+                )
+                tight_hi = round(actual_hi + pad, 2)
+                tick = round(max((tight_hi - tight_lo) / 4.0, 0.1), 2)
+                issues.append(PrecheckIssue(
+                    section_idx=None,
+                    kind="axis_range_mismatch",
+                    severity="major",
+                    description=(
+                        f"y_range=[{y_lo:g}, {y_hi:g}] is too wide for the "
+                        f"plotted curve `{body_src}` whose actual y-span over "
+                        f"x∈[{x_lo:g}, {x_hi:g}] is [{actual_lo:.3g}, {actual_hi:.3g}] "
+                        f"(curve fills only {fill_ratio*100:.0f}% of the plot). "
+                        f"Tighten y_range to about [{tight_lo}, {tight_hi}, {tick}] "
+                        f"so the curve fills the plot area."
+                    ),
+                ))
+                break
+    return issues
+
+
+# ---------------------------------------------------------------------------
+# Forbidden-LaTeX detection (when `latex` binary isn't installed)
+# ---------------------------------------------------------------------------
+
+
+def find_forbidden_latex_calls(code: str) -> list[str]:
+    """AST scan for LaTeX-requiring constructs that crash without `latex`."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    hits: list[str] = []
+    explicit_call_names = {"MathTex", "Tex", "TransformMatchingTex", "Title"}
+    explicit_attr_names = {
+        "set_color_by_tex",
+        "get_axis_label", "get_x_axis_label", "get_y_axis_label",
+        "get_graph_label",
+        "add_coordinates",
+    }
+    axes_call_names = {"Axes", "NumberLine", "NumberPlane", "ThreeDAxes"}
+    axis_config_kwargs = {"axis_config", "x_axis_config", "y_axis_config"}
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fname = None
+        if isinstance(node.func, ast.Name):
+            fname = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            fname = node.func.attr
+
+        if fname in explicit_call_names:
+            hits.append(f"{fname}() at line {node.lineno}")
+            continue
+        if fname in explicit_attr_names:
+            hits.append(f".{fname}() at line {node.lineno}")
+            continue
+
+        if fname in axes_call_names:
+            top_include_true = False
+            top_label_constructor_set = False
+            for kw in node.keywords:
+                if kw.arg == "include_numbers":
+                    if isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                        top_include_true = True
+                if kw.arg == "label_constructor":
+                    top_label_constructor_set = True
+            if top_include_true and not top_label_constructor_set:
+                hits.append(
+                    f"{fname}(include_numbers=True, ...) without "
+                    f"label_constructor=Text at line {node.lineno}"
+                )
+            for kw in node.keywords:
+                if kw.arg not in axis_config_kwargs:
+                    continue
+                if not isinstance(kw.value, ast.Dict):
+                    continue
+                d_include_true = False
+                d_label_constructor_set = False
+                for k, v in zip(kw.value.keys, kw.value.values):
+                    if isinstance(k, ast.Constant) and k.value == "include_numbers":
+                        if isinstance(v, ast.Constant) and v.value is True:
+                            d_include_true = True
+                    if isinstance(k, ast.Constant) and k.value == "label_constructor":
+                        d_label_constructor_set = True
+                if d_include_true and not d_label_constructor_set:
+                    hits.append(
+                        f"{fname}(..., {kw.arg}={{include_numbers: True}}) "
+                        f"without label_constructor at line {node.lineno}"
+                    )
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# 3D narration vs. 2D code mismatch
+# ---------------------------------------------------------------------------
+
+
+_3D_PROMISE_PHRASES = [
+    "three-dimensional", "three dimensional", "3d ", "3-d ",
+    "in 3d", "3d space", "3d view", "3d plot", "3d surface",
+    "the surface", "rotate the cube", "sphere rotating",
+    "z-axis", "x y z", "x, y, z", "the volume of",
+    "perspective view", "isometric view",
+]
+
+_3D_PRIMITIVE_NAMES = {
+    "ThreeDAxes", "Surface", "ParametricSurface", "Sphere",
+    "Cube", "Cone", "Cylinder", "Dot3D", "Line3D", "Arrow3D",
+    "Prism", "Torus", "set_camera_orientation",
+}
+
+
+def check_narration_3d_promise(code: str, narration: str) -> list[str]:
+    """Flag 3D narration claims when code is 2D Scene."""
+    nlow = (narration or "").lower()
+    promises = [p for p in _3D_PROMISE_PHRASES if p in nlow]
+    if not promises:
+        return []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    is_three_d_scene = False
+    has_3d_primitive = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            for base in node.bases:
+                base_name = base.id if isinstance(base, ast.Name) else (
+                    base.attr if isinstance(base, ast.Attribute) else None
+                )
+                if base_name in {"ThreeDScene", "SpecialThreeDScene"}:
+                    is_three_d_scene = True
+        if isinstance(node, ast.Call):
+            fname = None
+            if isinstance(node.func, ast.Name):
+                fname = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                fname = node.func.attr
+            if fname in _3D_PRIMITIVE_NAMES:
+                has_3d_primitive = True
+    if is_three_d_scene and has_3d_primitive:
+        return []
+    diagnosis = (
+        f"narration promises 3D content (phrase(s): {', '.join(repr(p) for p in promises[:3])}"
+        + (f" +{len(promises) - 3} more" if len(promises) > 3 else "")
+        + ") but the code "
+        + ("has the wrong Scene class — use `class X(ThreeDScene)` " if not is_three_d_scene else "")
+        + ("and " if not is_three_d_scene and not has_3d_primitive else "")
+        + ("has no 3D primitives like ThreeDAxes / Surface / Sphere " if not has_3d_primitive else "")
+        + "— either rewrite the narration to be 2D-faithful "
+        + "(\"a 2D slice\", \"a planar curve\") OR convert the Scene "
+        + "to `ThreeDScene` with `ThreeDAxes` + `set_camera_orientation(phi=75*DEGREES, theta=30*DEGREES)`."
+    )
+    return [diagnosis]
+
+
+# ---------------------------------------------------------------------------
+# Auto-patch implicit LaTeX (Title, axis_config{include_numbers})
+# ---------------------------------------------------------------------------
+
+
+def patch_implicit_latex(code: str) -> tuple[str, list[str]]:
+    """Auto-rewrite to avoid implicit `latex` calls.
+
+    1. `Axes(..., axis_config={"include_numbers": True})` → inject
+       `"label_constructor": Text` so tick labels use Pango not LaTeX.
+    2. `Title(*args)` → `Text(*args, font_size=36).to_edge(UP, buff=0.5)`.
+
+    Returns `(patched_source, patch_descriptions)`. On SyntaxError
+    returns `(code, [])` unchanged. Idempotent.
     """
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return []
+        return code, []
 
-    # Find the top-level `def construct(self):` body.
-    body: list[ast.AST] | None = None
-    for cls in ast.walk(tree):
-        if not isinstance(cls, ast.ClassDef):
-            continue
-        for item in cls.body:
-            if isinstance(item, ast.FunctionDef) and item.name == "construct":
-                body = item.body
-                break
-        if body is not None:
-            break
-    if body is None:
-        return []
+    changes: list[str] = []
+    axes_call_names = {"Axes", "NumberLine", "NumberPlane", "ThreeDAxes"}
+    axis_config_kwargs = {"axis_config", "x_axis_config", "y_axis_config"}
 
-    # Walk top-level statements and accumulate per-section duration. Also
-    # descend into compound statements (if/for/with) to count nested
-    # play/wait calls — but treat next_section calls only at top level.
-    sections: list[float] = [0.0]
+    def _patch_axis_config_dict(d: ast.Dict, ctx: str, lineno: int) -> bool:
+        has_include_true = False
+        has_label_ctor = False
+        for k, v in zip(d.keys, d.values):
+            if isinstance(k, ast.Constant) and k.value == "include_numbers":
+                if isinstance(v, ast.Constant) and v.value is True:
+                    has_include_true = True
+            if isinstance(k, ast.Constant) and k.value == "label_constructor":
+                has_label_ctor = True
+        if has_include_true and not has_label_ctor:
+            d.keys.append(ast.Constant(value="label_constructor"))
+            d.values.append(ast.Name(id="Text"))
+            changes.append(
+                f"injected `label_constructor=Text` into {ctx} at line {lineno}"
+            )
+            return True
+        return False
 
-    def add_for_call(call_node: ast.Call) -> None:
-        m = _self_method_call(call_node)
-        if m in ("play", "wait"):
-            sections[-1] += _call_duration(call_node, m)
+    class Patcher(ast.NodeTransformer):
+        def visit_Call(self, node: ast.Call) -> ast.AST:
+            self.generic_visit(node)
 
-    for stmt in body:
-        # Detect `self.next_section(...)` at the statement level.
-        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
-            method = _self_method_call(stmt.value)
-            if method == "next_section":
-                sections.append(0.0)
-                continue
-        # Otherwise walk the statement subtree for play/wait calls.
-        for sub in ast.walk(stmt):
-            if isinstance(sub, ast.Call):
-                add_for_call(sub)
-    return sections
+            # Title → Text.to_edge(UP)
+            if isinstance(node.func, ast.Name) and node.func.id == "Title":
+                kwargs = list(node.keywords)
+                if not any(k.arg == "font_size" for k in kwargs):
+                    kwargs.append(
+                        ast.keyword(arg="font_size", value=ast.Constant(value=36))
+                    )
+                new_text = ast.Call(
+                    func=ast.Name(id="Text"),
+                    args=list(node.args),
+                    keywords=kwargs,
+                )
+                rewritten = ast.Call(
+                    func=ast.Attribute(value=new_text, attr="to_edge", ctx=ast.Load()),
+                    args=[ast.Name(id="UP")],
+                    keywords=[ast.keyword(arg="buff", value=ast.Constant(value=0.5))],
+                )
+                changes.append(
+                    f"rewrote Title(...) → Text(...).to_edge(UP) at line {node.lineno}"
+                )
+                return ast.copy_location(rewritten, node)
+
+            # Axes / NumberLine: inject label_constructor=Text
+            fname = node.func.id if isinstance(node.func, ast.Name) else None
+            if fname in axes_call_names:
+                top_include_true = False
+                top_label_ctor = False
+                for kw in node.keywords:
+                    if kw.arg == "include_numbers":
+                        if isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                            top_include_true = True
+                    if kw.arg == "label_constructor":
+                        top_label_ctor = True
+                if top_include_true and not top_label_ctor:
+                    node.keywords.append(
+                        ast.keyword(
+                            arg="label_constructor", value=ast.Name(id="Text"),
+                        )
+                    )
+                    changes.append(
+                        f"injected top-level `label_constructor=Text` into "
+                        f"{fname}(...) at line {node.lineno}"
+                    )
+                for kw in node.keywords:
+                    if (
+                        kw.arg in axis_config_kwargs
+                        and isinstance(kw.value, ast.Dict)
+                    ):
+                        _patch_axis_config_dict(
+                            kw.value,
+                            ctx=f"{fname}(..., {kw.arg}={{...}})",
+                            lineno=node.lineno,
+                        )
+            return node
+
+    new_tree = Patcher().visit(tree)
+    ast.fix_missing_locations(new_tree)
+    return ast.unparse(new_tree), changes
 
 
-def count_next_section_calls(code: str) -> int:
-    """Count `self.next_section(...)` calls anywhere in the code."""
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return -1
-    count = 0
-    for node in ast.walk(tree):
-        if _self_method_call(node) == "next_section":
-            count += 1
-    return count
+# ---------------------------------------------------------------------------
+# Orchestrator
+# ---------------------------------------------------------------------------
 
 
 def static_check(
@@ -199,339 +543,98 @@ def static_check(
     narration: str,
     plan: dict[str, Any] | None = None,
     section_audio_durations: list[float] | None = None,
+    *,
+    has_latex: bool = True,
 ) -> PrecheckReport:
-    """AST-based pre-render check. Free, milliseconds.
+    """Run every AST check in order. Fast (milliseconds), no API cost.
 
-    When `section_audio_durations` is supplied (audio-first sync), each
-    section's estimated runtime is compared against its measured TTS
-    duration. Sections >1.5s short are flagged as MAJOR — the renderer
-    can pad short sections, but trimming a long video section also costs
-    visual content, so we'd prefer the LLM to size each section right.
+    Returns a `PrecheckReport`. Issues are split major/minor; only
+    majors block. The caller (`pipeline.py`) re-runs code-gen at
+    most `MAX_PRE_RENDER_ITERS` times to fix majors before render.
     """
+    del section_audio_durations  # accepted for API compat, unused
     issues: list[PrecheckIssue] = []
 
+    # 1. Syntax: bail immediately, every other check needs a parse tree.
     try:
         ast.parse(code)
     except SyntaxError as e:
         return PrecheckReport(
             clean=False,
-            issues=[PrecheckIssue(None, "syntax", "major", f"Code does not parse: {e.msg} at line {e.lineno}")],
+            issues=[PrecheckIssue(
+                None, "syntax", "major",
+                f"Code does not parse: {e.msg} at line {e.lineno}",
+            )],
             summary=f"syntax error at line {e.lineno}",
         )
 
+    # 2. Narration-vs-scene-length sanity (the LLM forgot self.wait()).
     duration = estimate_scene_duration(code)
     word_count = len(narration.split()) if narration else 0
     min_required = word_count * SECONDS_PER_WORD
-
     if duration > 0 and word_count > 0 and duration < min_required:
         deficit = min_required - duration
-        issues.append(
-            PrecheckIssue(
-                section_idx=None,
-                kind="duration",
-                severity="major",
+        issues.append(PrecheckIssue(
+            section_idx=None, kind="duration", severity="major",
+            description=(
+                f"Scene length is ~{duration:.1f}s but narration has "
+                f"{word_count} words (needs ≥{min_required:.1f}s at "
+                f"conversational pace). Lengthen `self.wait()` calls by "
+                f"~{deficit:.1f}s total — otherwise the audio outlasts "
+                f"the video and the viewer sees a frozen frame."
+            ),
+        ))
+
+    # 3. LaTeX gate (when latex isn't installed and code uses MathTex etc).
+    if not has_latex:
+        latex_hits = find_forbidden_latex_calls(code)
+        if latex_hits:
+            issues.append(PrecheckIssue(
+                section_idx=None, kind="latex_missing", severity="major",
                 description=(
-                    f"Scene length is ~{duration:.1f}s but narration has {word_count} words, "
-                    f"requiring at least {min_required:.1f}s at conversational pace. "
-                    f"Lengthen `self.wait()` calls between sections by ~{deficit:.1f}s total. "
-                    f"Without this fix the audio will end while the video is still playing the last frame, "
-                    f"or the narration will run past the end of the visuals."
+                    f"`latex` is NOT INSTALLED but the code uses "
+                    f"LaTeX-dependent constructs: "
+                    f"{', '.join(latex_hits[:6])}"
+                    + (f" (+{len(latex_hits) - 6} more)" if len(latex_hits) > 6 else "")
+                    + ". These WILL CRASH with `FileNotFoundError: 'latex'`. "
+                    "Replace `MathTex(r\"...\")` with `Text(\"...\", font=\"sans\")` "
+                    "using Unicode math glyphs (a² + b² = c², ∫₀¹, sin²θ, Σ, π, →). "
+                    "Replace `TransformMatchingTex(a, b)` with "
+                    "`ReplacementTransform(a, b)` on Text mobjects."
                 ),
-            )
-        )
+            ))
 
-    if plan:
-        target = plan.get("plan", {}).get("estimated_duration_s")
-        if target and duration > 0 and abs(duration - target) > target * 0.35:
-            issues.append(
-                PrecheckIssue(
-                    section_idx=None,
-                    kind="duration",
-                    severity="minor",
-                    description=(
-                        f"Scene length {duration:.1f}s deviates >35% from plan target "
-                        f"{target:.1f}s. Consider aligning code timing to the plan."
-                    ),
-                )
-            )
+    # 4. 3D narration claim vs. 2D code.
+    for desc in check_narration_3d_promise(code, narration):
+        issues.append(PrecheckIssue(
+            section_idx=None, kind="dimensional_mismatch", severity="major",
+            description=desc,
+        ))
 
-    # ---- Per-section sync check (audio-first path) ----
-    if section_audio_durations and any(d > 0.05 for d in section_audio_durations):
-        n_sections = len(section_audio_durations)
-        per_section = estimate_per_section_durations(code)
-        next_section_calls = count_next_section_calls(code)
-
-        # `self.next_section(...)` divides the construct() body. With N
-        # narrated sections we expect N-1 markers (manim auto-creates
-        # section 0). If the code has fewer, the LLM forgot to mark
-        # boundaries — that breaks per-section muxing.
-        expected_markers = max(0, n_sections - 1)
-        if next_section_calls < expected_markers:
-            issues.append(
-                PrecheckIssue(
-                    section_idx=None,
-                    kind="structure",
-                    severity="major",
-                    description=(
-                        f"Plan has {n_sections} narrated sections but code only emits "
-                        f"{next_section_calls} `self.next_section(...)` marker(s). "
-                        f"Add a `self.next_section(name=\"...\")` call between every "
-                        f"section so the renderer can slice the video at boundaries. "
-                        f"Expected: {expected_markers} markers."
-                    ),
-                )
-            )
-
-        # Compare per-section code duration to TTS duration.
-        if per_section and len(per_section) == n_sections:
-            for i, (code_dur, audio_dur) in enumerate(zip(per_section, section_audio_durations)):
-                if audio_dur < 0.05:
-                    continue
-                drift = code_dur - audio_dur
-                if drift < -1.5:
-                    issues.append(
-                        PrecheckIssue(
-                            section_idx=i,
-                            kind="duration",
-                            severity="major",
-                            description=(
-                                f"Section {i+1} code is ~{code_dur:.1f}s but its narration "
-                                f"audio is {audio_dur:.1f}s — increase `self.wait()` near the "
-                                f"end of section {i+1} by ~{-drift:.1f}s so the visual lasts "
-                                f"as long as the spoken sentence(s)."
-                            ),
-                        )
-                    )
-                elif drift > 2.5:
-                    issues.append(
-                        PrecheckIssue(
-                            section_idx=i,
-                            kind="duration",
-                            severity="minor",
-                            description=(
-                                f"Section {i+1} code is ~{code_dur:.1f}s but its narration "
-                                f"is only {audio_dur:.1f}s. Trim {drift:.1f}s of `self.wait()` "
-                                f"to keep visual rhythm tight."
-                            ),
-                        )
-                    )
+    # 5. Axis range mismatch — the squished-graph bug.
+    issues.extend(_check_axis_range_fit(code))
 
     if issues:
         majors = [i for i in issues if i.severity == "major"]
-        summary = "; ".join(i.description for i in (majors or issues))
+        summary = "; ".join(i.description[:120] for i in (majors or issues)[:3])
         return PrecheckReport(clean=not majors, issues=issues, summary=summary)
 
     return PrecheckReport(
         clean=True,
-        summary=f"scene ~{duration:.1f}s, narration {word_count} words (need ≥{min_required:.1f}s)",
+        summary=f"scene ~{duration:.1f}s, narration {word_count} words "
+                f"(need ≥{min_required:.1f}s)",
     )
 
 
-# ---------------------------------------------------------------------------
-# Semantic (LLM) check — one cheap call per code attempt
-# ---------------------------------------------------------------------------
-
-
-_SEMANTIC_SCHEMA = {
-    "name": "manim_precheck",
-    "strict": True,
-    "schema": {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["overall_ok", "issues"],
-        "properties": {
-            "overall_ok": {"type": "boolean"},
-            "issues": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["section_index", "issue", "severity"],
-                    "properties": {
-                        "section_index": {"type": "integer", "minimum": -1},
-                        "issue": {"type": "string"},
-                        "severity": {"type": "string", "enum": ["minor", "major"]},
-                    },
-                },
-            },
-        },
-    },
-}
-
-
-_SEMANTIC_PROMPT = """\
-You are reviewing a Manim explainer video for AUDIO-VISUAL SYNC issues
-BEFORE the slow render step. The user's video has not been rendered yet.
-Your goal is to PREDICT what a vision-LLM would flag after rendering, and
-catch those mismatches now while they're cheap to fix.
-
-You have:
-1. The PLAN — section visualizations, captions, narrations.
-2. The CODE — the Python Manim code that will be rendered.
-3. The full NARRATION — concatenated voiceover script.
-
-═════════════════════════════════════════════════════════════════════════
-KNOWN FAILURE PATTERNS (flag any of these as MAJOR)
-═════════════════════════════════════════════════════════════════════════
-
-**Pattern 1: Scenario-setup narration over an intro title card.**
-Section 0 visualization = just a title (Text(...)) with no other mobjects.
-Section 0 narration = mentions a specific scenario, character, place, or
-analogy (e.g. "Imagine you're giving directions to a friend...", "Picture
-a box on a table...").
-→ MAJOR mismatch — the screen will only show the title at this moment.
-
-Fix: rewrite the intro narration to be a generic opener ("Today we'll
-explore vectors") OR add the scenario visual to the intro section.
-
-**Pattern 2: Defining concept A while showing concept B.**
-The narration in a section defines a concept (e.g., "a scalar is a number
-with size only, like temperature") but the visualization in that section
-is of a different concept (e.g., a vector with magnitude and direction).
-→ MAJOR mismatch.
-
-Fix: add the concept's visual to the section (e.g., a thermometer for
-"scalar"), or move the narration to a section whose visualization matches.
-
-**Pattern 3: Numerical disagreement.**
-Narration says "the vector (3, 4) has length 5" but the code places a
-vector at (3, 2) or any coordinates other than (3, 4).
-→ MAJOR mismatch — the vision LLM WILL catch this.
-
-Fix: align numbers between narration and code.
-
-**Pattern 4: Reference to thing not yet drawn.**
-Narration in a section says "as you can see, the curve passes through
-this point..." but the curve / point hasn't been Created yet in the code
-for this section (only in a later section).
-→ MAJOR mismatch.
-
-**Pattern 5: Reference to thing already cleared.**
-Narration in section N still talks about an object that section N-1's
-FadeOut already removed.
-→ MAJOR mismatch.
-
-═════════════════════════════════════════════════════════════════════════
-WHAT NOT TO FLAG
-═════════════════════════════════════════════════════════════════════════
-
-- Do NOT flag minor stylistic issues (word choice, tone).
-- Generic transitional phrases over generic content ("now let's see…",
-  "as we look at this…", "this means…") are fine if there's relevant
-  content nearby.
-- Title cards with a one-sentence generic opener ("Today we'll explore
-  vectors", "Let's understand the Pythagorean theorem") are fine.
-
-═════════════════════════════════════════════════════════════════════════
-OUTPUT
-═════════════════════════════════════════════════════════════════════════
-
-Return JSON only:
-{"overall_ok": bool, "issues": [{"section_index": int, "issue": str, "severity": "minor"|"major"}]}
-
-- "overall_ok" is true iff there are NO major issues.
-- "section_index" is 0-based, or -1 for issues spanning the whole scene.
-- For each major issue, name the failure pattern (Pattern 1/2/3/4/5 above)
-  and quote the specific narration sentence and the specific code lines
-  or visualization element that disagree.
-
-Be willing to flag — false positives here cost only one cheap re-codegen
-round, while false negatives cost a full re-render.
-"""
-
-
-def semantic_check(
-    client: OpenAI,
-    code: str,
-    plan: dict[str, Any] | None,
-    narration: str,
-    *,
-    model: str = DEFAULT_PRECHECK_MODEL,
-    timeout: float = 60.0,
-) -> PrecheckReport:
-    """Cheap LLM review of code + plan + narration for sync mismatches.
-
-    Returns clean=True if no major issues. Skips entirely if `plan` is None
-    (we need plan structure to align checks to sections).
-    """
-    if not plan or not narration.strip():
-        return PrecheckReport(clean=True, summary="semantic check skipped (no plan or narration)")
-
-    plan_summary = json.dumps(plan.get("plan", {}), indent=2)
-    user_msg = (
-        f"PLAN:\n{plan_summary}\n\n"
-        f"NARRATION (full voiceover):\n{narration}\n\n"
-        f"CODE:\n```python\n{code}\n```\n\n"
-        "Return JSON only."
-    )
-
-    messages = [
-        {"role": "system", "content": _SEMANTIC_PROMPT},
-        {"role": "user", "content": user_msg},
-    ]
-    try:
-        data = call_json(
-            client,
-            model=model,
-            messages=messages,
-            schema=_SEMANTIC_SCHEMA,
-            subtitle="precheck",
-            temperature=0.0,
-            timeout=timeout,
-            max_tokens=2000,
-            fallback_to_json_object=True,
-        )
-    except (json.JSONDecodeError, RuntimeError) as e:
-        # If we couldn't even parse the response, treat it as "no major
-        # issues found" rather than blocking the pipeline. The post-render
-        # vision QA still catches mistakes.
-        return PrecheckReport(
-            clean=True,
-            summary=f"semantic verdict unavailable: {e}",
-        )
-
-    issues_raw = data.get("issues", []) or []
-    issues = [
-        PrecheckIssue(
-            section_idx=i.get("section_index"),
-            kind="narration_visual_mismatch",
-            severity=str(i.get("severity", "minor")),
-            description=str(i.get("issue", "")),
-        )
-        for i in issues_raw
-    ]
-    overall_ok = bool(data.get("overall_ok", True))
-    majors = [i for i in issues if i.severity == "major"]
-    clean = overall_ok and not majors
-
-    if majors:
-        summary = "; ".join(
-            f"§{i.section_idx if i.section_idx is not None else '?'}: {i.description}"
-            for i in majors[:3]
-        )
-    elif issues:
-        summary = f"{len(issues)} minor note(s)"
-    else:
-        summary = "all sections in sync (semantic)"
-
-    return PrecheckReport(clean=clean, issues=issues, summary=summary)
-
-
-# ---------------------------------------------------------------------------
-# Combine into a single repair-feedback string
-# ---------------------------------------------------------------------------
-
-
-def format_for_repair(static: PrecheckReport, semantic: PrecheckReport) -> str:
-    """Render a combined precheck report as feedback text for the code-gen LLM."""
-    parts: list[str] = []
-    if static.major_problems():
-        parts.append("STATIC CHECK ISSUES (deterministic):")
-        for i in static.major_problems():
-            parts.append(f"  • {i.description}")
-    if semantic.major_problems():
-        parts.append("SEMANTIC CHECK ISSUES (narration vs visualization):")
-        for i in semantic.major_problems():
-            tag = f"§{i.section_idx}" if i.section_idx is not None and i.section_idx >= 0 else "global"
-            parts.append(f"  • {tag}: {i.description}")
-    return "\n".join(parts) if parts else "no issues"
+def format_for_repair(static_rep: PrecheckReport) -> str:
+    """Render the static-check report as repair-prompt feedback text."""
+    if static_rep.clean and not static_rep.issues:
+        return "no issues"
+    majors = static_rep.major_problems()
+    if not majors:
+        return "no major issues"
+    lines = []
+    for i in majors:
+        loc = f"§{i.section_idx + 1} " if i.section_idx is not None else ""
+        lines.append(f"• [{i.kind}] {loc}{i.description}")
+    return "\n".join(lines)

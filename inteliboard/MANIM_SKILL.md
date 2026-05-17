@@ -43,25 +43,91 @@ Anything past these edges is invisible. Plan all geometry inside.
 
 ---
 
-## 1. Three-region layout
+## 1. Three-region layout (HARD — overlap is the #1 visual bug)
 
 ```
-┌──────────────────────────────────┐
+┌──────────────────────────────────┐   y ≈ +3.6 to +3.9
 │  TITLE BAND   to_edge(UP, buff=0.5)
-├──────────────────────────────────┤
+├──────────────────────────────────┤   y ≈ +3.0
+│
 │  MAIN CONTENT (centered or two-column)
-├──────────────────────────────────┤
+│                                              ← reserved for the active visual
+├──────────────────────────────────┤   y ≈ -3.0
 │  CAPTION BAND   to_edge(DOWN, buff=0.5)
-└──────────────────────────────────┘
+└──────────────────────────────────┘   y ≈ -3.6 to -3.9
 ```
 
-**Hard rules:**
-- Always pass `buff=` (default 0.25 is too tight). Use `0.4-0.6` for most edges.
-- Only one caption visible at a time. `FadeOut(old)` before `FadeIn(new)`.
-- Never `move_to(ORIGIN)` for new content while old content occupies the centre.
-- Two-column layout: `vgroup_left.shift(LEFT * 3)`, `vgroup_right.shift(RIGHT * 3)`.
-  Each column ≤ 5 units wide.
-- Limit `Axes` `y_length` to 4 when a title is present.
+**Hard rules — overlap prevention (read every time):**
+1. **Title MUST use `.to_edge(UP, buff=0.4)`** and `font_size ≤ 28`. NEVER
+   put a title at `ORIGIN` or `UP * 2` — that overlaps with content.
+2. **Caption MUST use `.to_edge(DOWN, buff=0.4)`** and `font_size ≤ 22`.
+   Only ONE caption visible at a time — `FadeOut(old)` BEFORE `FadeIn(new)`.
+3. **Main content stays inside y ∈ [−3, +3].** When a title or caption is
+   present, content `y_length` MUST ≤ 4 and the VGroup MUST be centered
+   vertically (`.move_to(ORIGIN)` then `.shift(DOWN * 0.2)` if needed).
+4. **Never `move_to(ORIGIN)` for new content while old content occupies
+   the centre.** `FadeOut(old_thing)` or `ReplacementTransform(old, new)`
+   FIRST. The screen must visibly have room before you add a new mobject.
+5. **Two-column layout** — `vgroup_left.to_edge(LEFT, buff=0.6)`,
+   `vgroup_right.to_edge(RIGHT, buff=0.6)`. Each column ≤ 5 units wide.
+   Use a centered `Line(UP * 2.5, DOWN * 2.5)` divider if you want the
+   split to be visually explicit.
+6. **Limit `Axes` `y_length` to 4** when a title is present, `3.5` when
+   both a title AND a caption are present.
+7. **Maximum 6 visible mobjects** at any moment (excluding axes / grids).
+   More than that and the eye loses focus. If you need more, group them
+   with `VGroup` and animate as a single unit.
+8. **At every `self.next_section(...)` boundary, EITHER FadeOut
+   everything from the previous section OR mark which mobjects persist
+   (using the plan's `persists_into_next_section=true`). Hard rule:
+   never start a new section with the previous section's mobjects still
+   on screen unless the plan explicitly says they should persist.**
+9. **Caption placement check** — when you write `caption.next_to(thing, DOWN)`,
+   if `thing` is itself near the bottom of the frame, the caption will
+   spill off-screen. Use `caption.to_edge(DOWN, buff=0.4)` instead.
+
+**Forbidden patterns (these cause overlap, every time):**
+```python
+# ❌ Title in the centre — collides with content
+title = Text("My Title", font_size=48).move_to(ORIGIN)
+
+# ❌ Multiple mobjects all placed at ORIGIN without prior fade
+self.play(Write(eq1.move_to(ORIGIN)))
+self.play(Write(eq2.move_to(ORIGIN)))   # overlaps eq1
+
+# ❌ Caption never faded out before next caption
+caption_a = Text("First idea").to_edge(DOWN)
+self.play(Write(caption_a))
+caption_b = Text("Second idea").to_edge(DOWN)
+self.play(Write(caption_b))             # both occupy the caption band
+
+# ❌ Diagram and equation both at ORIGIN
+square = Square().move_to(ORIGIN)
+eq = MathTex("a^2").move_to(ORIGIN)     # equation lies on top of square
+
+# ❌ Two columns where each column is too wide for half the frame
+left = VGroup(...).shift(LEFT * 2)      # only 2 units from centre, columns will touch
+```
+
+**Required patterns:**
+```python
+# ✓ Title pinned to top, content centred
+title = Text("My Title", font_size=26).to_edge(UP, buff=0.4)
+content = VGroup(...).move_to(ORIGIN).shift(DOWN * 0.2)
+
+# ✓ Caption replaced cleanly
+self.play(FadeOut(caption_a), run_time=0.4)
+caption_b = Text("Second idea", font_size=22).to_edge(DOWN, buff=0.4)
+self.play(FadeIn(caption_b), run_time=0.4)
+
+# ✓ Diagram and equation in adjacent regions
+diagram = Square(side_length=2).to_edge(LEFT, buff=1.0)
+eq = MathTex("a^2").next_to(diagram, RIGHT, buff=1.0)
+
+# ✓ Section boundary: clear before the next opens
+self.next_section(name="reveal")
+self.play(FadeOut(everything_from_previous), run_time=0.5)
+```
 
 ---
 
@@ -209,6 +275,261 @@ eq1 = MathTex("a", "+", "b", "=", "c")
 eq2 = MathTex("a", "=", "c", "-", "b")
 self.play(TransformMatchingTex(eq1, eq2), run_time=2)
 ```
+
+---
+
+## 6a. TransformMatchingTex as a tool for INSIGHT (not just syntax)
+
+When two equations encode the same fact in different forms, **the morph IS
+the explanation.** Do not narrate the algebraic steps — *animate* them. The
+viewer sees the substitution happen on screen and feels the equivalence
+rather than parsing it.
+
+```python
+# RIGHT — the morph reveals the identity.
+eq1 = MathTex(r"\sin^2", r"\theta", "+", r"\cos^2", r"\theta", "=", "1")
+eq2 = MathTex(r"\sin^2", r"\theta", "=", "1", "-", r"\cos^2", r"\theta")
+self.play(TransformMatchingTex(eq1, eq2), run_time=2.5)
+self.play(Circumscribe(eq2[0:2], color=YELLOW_D))   # land on the new form
+self.wait(2.0)                                       # dwell — let it land
+```
+
+**Hard rules.**
+
+1. **Tokenize MathTex by hand.** Pass the equation as separate string args
+   (`MathTex("\sin^2", "\theta", ...)`) so the matcher can identify shared
+   terms. A single-arg `MathTex(r"\sin^2 \theta + \cos^2 \theta = 1")` is
+   one giant glyph blob — `TransformMatchingTex` falls back to a generic
+   Transform and the morph looks like noise.
+
+2. **Color the moving term.** If the morph hinges on isolating one term,
+   give that term a distinct color in both equations *before* the morph.
+   The viewer's eye tracks the color through the transformation.
+
+3. **Dwell on the final form.** Always `self.wait(1.5-2.5)` after a morph
+   on a `reveal` section. The morph IS the payoff; let the viewer absorb it.
+   Do not start the next animation while the new equation is still settling.
+
+4. **Use this for `narrative_arc: misconception-correction` or
+   `narrative_arc: before-after`.** The morph proves "these are the same thing
+   you thought were different" — that's the aha moment.
+
+---
+
+## 6b. Visual-metaphor continuity across sections
+
+The plan specifies a `prior_state` and a `primitive_manifest` per section.
+Mobjects with `persists_into_next_section=true` MUST be carried forward by
+morph, not by FadeOut/FadeIn. Hard cuts between sections turn the video into
+a sequence of disconnected diagrams — the viewer loses the through-line.
+
+```python
+# WRONG — every section starts from blank.
+self.play(FadeOut(triangle), FadeOut(square_a), FadeOut(square_b), FadeOut(square_c))
+self.next_section(name="reveal")
+new_triangle = Polygon(...)        # exact same triangle, redrawn from scratch
+self.play(Create(new_triangle))
+
+# RIGHT — the triangle persists, the squares morph into the next config.
+# (triangle had persists_into_next_section=true in the manifest)
+self.next_section(name="reveal")
+# Don't fade the triangle out. Instead, transform the squares forward:
+self.play(
+    ReplacementTransform(small_squares, slid_squares_in_large_square),
+    run_time=2.5,
+)
+```
+
+**Decision rule.** For each section boundary:
+- If `prior_state` describes something that will be transformed into the
+  next section's content (e.g. "two small squares labeled a² and b² sit on
+  the legs"), use `ReplacementTransform` and keep the persisting mobjects.
+- If the next section genuinely changes topic (e.g. moving from "what is a
+  derivative" to "now let's compute one"), `FadeOut` is fine.
+
+The narration cue is usually clear: "And here's where it gets interesting…"
+implies continuity (morph). "Now let's switch gears…" implies a hard cut.
+
+---
+
+## 6c. Pacing asymmetry by section `role`
+
+The plan tags each section with a `role`. Pick `run_time` and `wait` from
+the role, not from a default:
+
+| Role | First-appearance run_time | Recap run_time | After-animation wait | Notes |
+|---|---|---|---|---|
+| `hook` | 1.5-2.0 | — | 0.5-1.0 | Snappy. Provoke curiosity, don't linger. |
+| `setup` | 2.0-2.5 | 1.0-1.2 | 0.8-1.2 | Let definitions settle. |
+| `build` | 1.5-2.0 | 0.8-1.0 | 0.5-0.8 | Maintain momentum. |
+| `reveal` ⭐ (`insight_beat=true`) | **2.5-3.0** | — | **2.0-2.5** | The KEY animation runs slowly; the silent dwell AFTER is half the magic. |
+| `payoff` | 1.0-1.5 | — | 0.8-1.2 | Quick confirmation. |
+| `recap` | 0.8-1.2 | 0.5-0.8 | 0.5 | Fast — viewer already knows it. |
+
+The `reveal` row is the most important. On any section with
+`insight_beat=true`:
+
+```python
+# Hero animation — slow, deliberate.
+self.play(TransformMatchingTex(eq1, eq2), run_time=2.8, rate_func=smooth)
+# Indicator on the newly-revealed structure.
+self.play(Circumscribe(eq2[idx], color=YELLOW_D), run_time=1.2)
+# DWELL — silent hold. Do not animate anything during the wait.
+self.wait(2.2)
+```
+
+The audio-first TTS path appends ~1.5s of silence to the narration of an
+`insight_beat` section, so the dwell aligns with audio. **Do not animate
+during the dwell.** If you must move something, move it at `run_time=0.4`
+with `opacity` only.
+
+---
+
+## 6d. Three high-leverage reveal moves
+
+When the plan's `narrative_arc` is `zoom-into-structure`, `before-after`,
+or hinges on a color-coded correspondence, use one of these three patterns
+on the `reveal` section.
+
+### (i) Zoom-reveal — local linearity, self-similarity, hidden detail
+
+Requires `MovingCameraScene`, not `Scene`. The camera frame is a mobject.
+
+```python
+class ZoomDemo(MovingCameraScene):
+    def construct(self):
+        # ... draw the wide-view curve ...
+        self.camera.frame.save_state()
+        # Zoom in on (x0, y0)
+        self.play(
+            self.camera.frame.animate
+                .set(width=1.5)
+                .move_to(axes.c2p(x0, y0)),
+            run_time=2.5,
+        )
+        self.wait(2.0)
+        # Restore wide view
+        self.play(Restore(self.camera.frame), run_time=2.0)
+```
+
+Pair with a `narrative_arc: zoom-into-structure` plan. The viewer's eye
+*follows the zoom* — they discover the structure rather than being told.
+
+### (ii) Side-by-side correspondence — term ↔ region color match
+
+```python
+# Left side: equation with colored terms.
+eq = MathTex(r"\int_0^1", "x^2", r"\,dx", "=", r"\tfrac{1}{3}")
+eq[1].set_color(YELLOW_D)   # the x² term
+eq[4].set_color(GREEN_C)    # the result
+
+# Right side: plot with matching-color area.
+axes = Axes(x_range=[0, 1, 0.5], y_range=[0, 1, 0.5]).scale(0.6)
+curve = axes.plot(lambda x: x**2, color=YELLOW_D, x_range=[0, 1])
+area  = axes.get_area(curve, x_range=[0, 1], color=GREEN_C, opacity=0.4)
+plot_group = VGroup(axes, curve, area).to_edge(RIGHT)
+eq.to_edge(LEFT)
+
+self.play(Write(eq), Create(axes), run_time=2.0)
+self.play(Create(curve), run_time=1.5)
+# Reveal moment: term lights up, then matching region lights up.
+self.play(Indicate(eq[1], color=YELLOW_D), Indicate(curve, color=YELLOW_D), run_time=1.5)
+self.play(Indicate(eq[4], color=GREEN_C), FadeIn(area), run_time=1.5)
+self.wait(2.0)
+```
+
+Pair with `narrative_arc: before-after` or `concrete-general`. The viewer
+sees that "this part of the formula IS that part of the picture".
+
+### (iii) Indicate-sequence — build suspense to the punchline
+
+Use multiple `Indicate`s in a row to build narrative tension, then a single
+`Circumscribe` on the synthesis.
+
+```python
+# Pulse each premise.
+for premise in premises:
+    self.play(Indicate(premise, color=YELLOW_D, scale_factor=1.15), run_time=0.8)
+    self.wait(0.4)
+# Punchline — the deduction the premises imply.
+self.play(Write(conclusion), run_time=1.5)
+self.play(Circumscribe(conclusion, color=YELLOW_D), run_time=1.5)
+self.wait(2.0)
+```
+
+Pair with `narrative_arc: question-answer` (premises build the question;
+the conclusion answers it).
+
+### 6e. External graphics — ImageMobject and SVGMobject
+
+The runtime may inject a `EXTERNAL GRAPHICS` block listing pre-fetched
+assets (matplotlib charts, Wikimedia stock images, Iconify SVG icons).
+Each entry includes the local file path and the section it belongs to.
+
+**Loading:**
+```python
+# Raster (PNG / JPG) — charts, photos
+img = ImageMobject("output/_assets/scene_xyz/section_02_chart.png")
+img.scale_to_fit_width(6.0)          # fit to canvas (frame is 14×8 units)
+img.to_edge(RIGHT, buff=0.5)         # standard positioning helpers work
+
+# Vector (SVG) — icons, simple diagrams
+svg = SVGMobject("output/_assets/scene_xyz/section_03_icon.svg")
+svg.set_color(YELLOW_D).scale(1.5)   # SVG can be re-colored / scaled freely
+```
+
+**Hard rules:**
+1. **You MUST use the exact path from the EXTERNAL GRAPHICS block.** Do
+   NOT fabricate a path — the asset was pre-fetched to that location and
+   only that file exists.
+2. **Always `scale_to_fit_width(W)` or `scale_to_fit_height(H)`** before
+   placing. Raw image dimensions overflow the canvas (typical stock
+   image is 1024px wide ≈ 30 Manim units; the frame is 14 units wide).
+   Use width 4–6 for sidebar position, 7–10 for centerstage.
+3. **Position with the standard helpers**: `.to_edge(LEFT/RIGHT/UP/DOWN)`,
+   `.next_to(other_mobject, ...)`, `.move_to(ORIGIN)`. Don't hard-code
+   pixel coordinates.
+4. **Animate the asset in/out** like any mobject: `FadeIn`, `FadeOut`,
+   `Create` (works on SVG), `GrowFromCenter`. Do NOT use `Write` on
+   raster images (Manim treats them as a single opaque blob).
+5. **For SVGs, you can `.set_color(...)`** to match the section's color
+   palette. This DOES NOT work on raster `ImageMobject`s.
+6. **Captions for assets**: When showing a stock photo, place a small
+   caption beneath (`Text(... font_size=18).next_to(img, DOWN)`) so the
+   viewer knows what they're looking at. For charts, the chart's own
+   title is the caption — don't double-label.
+
+**Example — chart in the reveal section, with dwell:**
+```python
+chart = ImageMobject("output/_assets/scene/section_02_chart.png")
+chart.scale_to_fit_width(8.0).move_to(ORIGIN)
+self.play(FadeIn(chart, shift=UP*0.3), run_time=2.0)
+# Indicate the key bar (works on the WHOLE image — points the viewer's
+# eye at the area you want them to focus on).
+self.play(Indicate(chart, color=YELLOW_D, scale_factor=1.03), run_time=1.2)
+self.wait(2.0)   # dwell on the reveal frame
+```
+
+**When NOT to use external graphics:**
+- If Manim primitives can express it cleanly (a parabola, a vector
+  diagram, an equation), use primitives — they animate better.
+- Stock images are best when the topic is a real-world object (a
+  galaxy, a transistor, a heart) that Manim can't draw convincingly.
+
+### Anti-pattern — do not do this on a reveal section
+
+```python
+# BAD — reveal is just another draw-and-label.
+self.next_section(name="reveal")
+self.play(Write(eq2), run_time=1.0)     # too fast, no morph from eq1
+self.play(Write(label), run_time=0.5)   # extra clutter
+self.next_section(name="conclusion")    # no dwell — viewer never absorbed it
+```
+
+If your `reveal` section ends without one of: a `TransformMatchingTex`, a
+zoom, a juxtaposed split-screen, a color-coded correspondence, or an
+indicate-sequence + Circumscribe — you don't have an aha moment yet. Go
+back to the plan and pick a different `narrative_arc`.
 
 ---
 

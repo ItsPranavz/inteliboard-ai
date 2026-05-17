@@ -5,6 +5,8 @@ name: Line / DashedLine
 topic_keywords: [line, segment, dashed line, connector, secant, divider, edge]
 manim_primitives: [Line, DashedLine, Create, Dot]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # Line / DashedLine

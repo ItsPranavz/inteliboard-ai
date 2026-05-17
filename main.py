@@ -25,16 +25,17 @@ def main() -> int:
         "prompt",
         help='The concept to explain, e.g. "explain the Pythagorean theorem".',
     )
-    parser.add_argument("--quality", choices=["l", "m", "h"], default="m",
-                        help="Render quality: l=480p15, m=720p30 (default), h=1080p60.")
+    parser.add_argument("--quality", choices=["l", "m", "h"], default="l",
+                        help="Render quality: l=480p15 (default, fast ~30s), "
+                             "m=720p30, h=1080p60.")
     parser.add_argument("--model", default=None,
-                        help="Code-gen model. Defaults to $INTELIBOARD_MODEL or deepseek/deepseek-chat-v3.1.")
+                        help="Code-gen model. Defaults to $INTELIBOARD_MODEL or deepseek/deepseek-v3.2.")
     parser.add_argument("--planning-model", default=None,
                         help=f"Planning-phase model (default {DEFAULT_PLANNING_MODEL}, cheap + structured).")
     parser.add_argument("--repair-model", default=None,
                         help=f"Model used on retry attempts (default {DEFAULT_REPAIR_MODEL}, "
                              "stronger at iterative repair so retries actually fix things).")
-    parser.add_argument("--max-retries", type=int, default=3,
+    parser.add_argument("--max-retries", type=int, default=2,
                         help="Repair attempts on render / layout / sync failure (default 3).")
     parser.add_argument("--output-dir", default="output",
                         help="Where the .mp4, .py, and .plan.json land (default ./output).")
@@ -71,6 +72,25 @@ def main() -> int:
         dest="skip_planning",
         action="store_true",
         help="Skip the planning phase and go straight to code-gen (faster, lower quality).",
+    )
+    parser.add_argument(
+        "--self-critique",
+        action="store_true",
+        help="After initial planning, run one extra DeepSeek pass where the "
+             "planner re-scores its own plan on the §9 rubric and revises the "
+             "single weakest dimension. Adds ~$0.002 per run. Recommended for "
+             "advanced topics or when initial rubric_score < 8/10.",
+    )
+    parser.add_argument(
+        "--graphics",
+        dest="enable_graphics",
+        action="store_true",
+        help="Enable EXTERNAL GRAPHICS — the planner may request "
+             "matplotlib charts, Wikimedia Commons stock images, or Iconify "
+             "SVG icons per section. Each fetched image is vetted by the "
+             "vision LLM for relevance before being passed to code-gen "
+             "(ImageMobject / SVGMobject). Off by default — most math topics "
+             "are best with pure Manim primitives.",
     )
     parser.add_argument(
         "--questions",
@@ -164,6 +184,8 @@ def main() -> int:
             length=args.length,
             style=args.style,
             skip_planning=args.skip_planning,
+            self_critique=args.self_critique,
+            enable_graphics=args.enable_graphics,
             extra_context=extra_context,
         )
     except RenderFailedError as e:

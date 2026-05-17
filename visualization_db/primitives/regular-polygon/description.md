@@ -5,6 +5,8 @@ name: RegularPolygon
 topic_keywords: [regular polygon, n-sided, hexagon, pentagon, symmetry, tessellation]
 manim_primitives: [RegularPolygon, Create, LaggedStart]
 duration_s: 6
+narrative_pattern: foundational
+pedagogical_role: primitive
 ---
 
 # RegularPolygon
